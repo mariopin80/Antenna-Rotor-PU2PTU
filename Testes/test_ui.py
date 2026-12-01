@@ -12,6 +12,95 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'Windows'))
 
 @unittest.skipUnless(os.environ.get('ROTOR_TEST_UI')=='1','Teste visual opcional; ative ROTOR_TEST_UI=1')
 class UserInterfaceTests(unittest.TestCase):
+    def test_release_controls_with_demo_rotor_and_n1mm_socket(self):
+        import socket
+        import tkinter as tk
+        from unittest.mock import Mock, patch
+        from rotor_geo import Station
+        from rotor_gs232 import SerialSettings
+        from rotor_map import TileStore
+        from rotor_network import CallsignTarget
+        from rotor_pc import RotorApp
+
+        with tempfile.TemporaryDirectory() as folder, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.setblocking(False)
+            address = listener.getsockname()
+            root = tk.Tk()
+            errors = []
+            root.report_callback_exception = lambda *exc: errors.append(exc)
+            app = RotorApp(root, simulate=True, settings_dir=folder,
+                           tile_store=TileStore(Path(folder) / 'tiles', online=False))
+
+            def pump(seconds=.18):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    root.update()
+                    time.sleep(.005)
+
+            def send(payload):
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+                    sender.sendto(b'<N1MMRotor>' + payload + b'</N1MMRotor>', address)
+                pump()
+
+            try:
+                pump(.4)
+                self.assertTrue(app.ready)
+                app.apply_station(Station.from_values('PU2PTU', grid='GG66dr12'))
+                with patch.object(app.station_panel, 'ports', return_value=['COM7']):
+                    app.edit_station(connection=True)
+                    pump()
+                    self.assertEqual(tuple(app.station_panel.port_combo['values']), ('COM7',))
+                    app.station_panel.protocol.set('GS-232B')
+                    app.station_panel.port.set('COM7')
+                    app.station_panel.baud.set('9600')
+                    app.station_panel.n1mm_enabled.set(True)
+                    app.station_panel.keep_in_beam.set(True)
+                    with patch('rotor_pc.n1mm_socket', return_value=listener):
+                        self.assertTrue(app.station_panel.commit())
+                self.assertEqual(app.settings_store.load()['serial_config'], SerialSettings('GS-232B', 'COM7', 9600))
+                self.assertEqual(len(app.preset_buttons), 6)
+                app.save_preset_button.invoke()
+                app.preset_buttons[0].invoke()
+                self.assertEqual(app.settings_store.load()['presets'][0], app.last_state.azimuth)
+
+                app.link.position = 350
+                pump()
+                send(b'<goazi>5</goazi>')
+                self.assertEqual(app.link.mode, 0)
+                self.assertIn(app.t('n1mm_inside', angle=5), app.motion_text.get())
+                send(b'<goazi>200</goazi>')
+                self.assertEqual(app.link.mode, 3)
+                send(b'<stop><rotor>Main</rotor></stop>')
+                self.assertEqual(app.link.mode, 0)
+                app.preset_buttons[0].invoke()
+                self.assertEqual(app.link.mode, 3)
+                app.stop()
+
+                app.grid_destination.set('GG67aa42')
+                self.assertIsNotNone(app.calculate_grid())
+                app.map_panel.radius_scale.set(230)
+                pump()
+                self.assertEqual(app.map_panel.beam_radius, 230)
+                canvas = app.map_panel.canvas
+                labels = [canvas.itemcget(item, 'text') for item in canvas.find_all() if canvas.type(item) == 'text']
+                self.assertIn('Short path', labels)
+                self.assertIn('Long path', labels)
+
+                app.qrz = Mock()
+                app.qrz.find.return_value = CallsignTarget('PY2ABC', -22.6, -46.8)
+                app.callsign.set('py2abc')
+                app.lookup_button.invoke()
+                pump()
+                self.assertEqual(app.map_panel.target_label, 'PY2ABC')
+                self.assertEqual(app.link.mode, 0)
+                self.assertEqual(app.grid_move_button.cget('state'), 'normal')
+                app.grid_move_button.invoke()
+                self.assertEqual(app.link.mode, 3)
+                self.assertFalse(errors)
+            finally:
+                app.close()
+
     @unittest.skipUnless(sys.platform=='win32','Consulta WM_GETICON exige Windows')
     def test_windows_title_icons(self):
         import ctypes

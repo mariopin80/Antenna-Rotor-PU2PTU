@@ -1,18 +1,18 @@
-# Rotor PU2PTU — Windows 1.3.1 / Arduino 1.2
+# Rotor PU2PTU — Windows 1.4.0 / Arduino 1.2
 
 Autor: Mario Pin – PU2PTU
 
-A versão 1.3.1 traz mapa navegável com visão global, seleção de pontos e painel lateral ajustável. O firmware 1.2 permite ajustar o limite de velocidade pelos dois botões físicos e o mantém salvo sem computador.
+A versão 1.4.0 acrescenta os perfis GS-232A e GS-232B, integração com N1MM+, busca por indicativo, seis posições salvas e grids de até oito caracteres. O mapa mostra os dois trajetos entre a estação e o destino.
 
 ## Instalar ou atualizar
 
 1. Feche o aplicativo aberto.
-2. Se o **Arduino Uno** ainda usa uma versão anterior do firmware, grave `Arduino/rotor_1_2/rotor_1_2.ino` conforme o guia `Arduino/GUIA_FIRMWARE_1.2.md`.
-3. Execute **Rotor_PU2PTU_1.3.1_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
+2. Para usar a controladora PU2PTU com **Arduino Uno**, verifique se o firmware é 1.2. O sketch completo está em `Arduino/rotor_1_2/rotor_1_2.ino` e o guia de gravação em `Arduino/GUIA_FIRMWARE_1.2.md`.
+3. Execute **Rotor_PU2PTU_1.4.0_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
 4. Abra pelo atalho **Rotor PU2PTU**. Para experimentar sem Arduino, use **Rotor PU2PTU - Simulacao** no menu Iniciar.
-5. Selecione a COM e conecte. Feche antes o Monitor Serial da IDE. Aguarde a identificação e a leitura do limite salvo.
+5. Abra **Configurar estação → Conexão**. Selecione o protocolo, a porta serial e a taxa da controladora. Clique **Aplicar configurações** e depois **Conectar**. Feche o Monitor Serial da IDE antes de abrir uma conexão com o Uno.
 
-O aplicativo 1.3.1 exige o firmware 1.2 e protocolo 2. A interface antiga 1.2.1 não é compatível com esse novo protocolo. O instalador inclui Python, Tcl/Tk e as bibliotecas, mas não grava o Arduino.
+O instalador inclui Python, Tcl/Tk e as bibliotecas. O perfil **PU2PTU** utiliza o firmware 1.2 com protocolo USB 2, identificação, telemetria e ajuste de PWM a **115200 baud**. Os perfis **GS-232A** e **GS-232B** sugerem **9600 baud** e usam a posição recebida para o azimute e o cone. Ajuste a taxa conforme a controladora. Os perfis GS-232 controlam azimute por comandos de grau inteiro.
 
 A pasta inicial é `%LOCALAPPDATA%\Programs\RotorPU2PTU`, por usuário. As configurações anteriores são reutilizadas em `%APPDATA%\RotorPU2PTU`; o desinstalador preserva essa pasta. Não é necessário Python instalado para usar o instalador.
 
@@ -30,16 +30,24 @@ Clique **Configurar estação** no alto do mapa. O formulário aparece na própr
 
 - Nome ou indicativo da estação.
 - Coordenadas WGS84 em graus decimais, com Sul e Oeste negativos. Digite os valores usando ponto ou vírgula ou use **Selecionar no mapa**. Um clique preenche as coordenadas no formulário.
-- Grid Maidenhead de 2, 4 ou 6 caracteres, como `GG66dr`. O cálculo usa o centro da célula.
+- Grid Maidenhead de 2, 4, 6 ou 8 caracteres, como `GG66dr12`. O cálculo usa o centro da célula.
 - **Abertura total do feixe −3 dB**, de 1° a 360°. Por exemplo, 60° corresponde a ±30° em relação ao centro.
 
 **Aplicar configurações** salva e volta ao mapa. **Cancelar** descarta o rascunho. Se preferir voltar do seletor sem escolher um ponto, clique em **Voltar à configuração**. Abrir a configuração solicita parada e bloqueia comandos de movimento durante a edição.
 
-O Norte fica para cima. A calibração do rotor deve usar Norte verdadeiro para coincidir com o mapa. Estação, feixe, vista do mapa, opacidade, destino, largura da lateral e idioma ficam em `%APPDATA%\RotorPU2PTU\mapa.json`.
+O Norte fica para cima. A calibração do rotor deve usar Norte verdadeiro para coincidir com o mapa. Configurações da estação, mapa, conexão, N1MM+ e posições salvas ficam em `%APPDATA%\RotorPU2PTU\mapa.json`.
+
+## Integração com N1MM Logger+
+
+Em **Configurar estação → Conexão**, marque **Receber comandos do N1MM+ neste PC**. O app escuta `127.0.0.1:12040`. Configure a saída **Rotor** para esse endereço e feche a ferramenta N1MM Rotor se ela já estiver usando a porta. Se preencher o nome do rotor, use o mesmo valor que estiver em **Rotor Description** no N1MM+.
+
+Na janela de entrada do logger, use **Alt+J** com um indicativo ou rumo, ou escolha **Turn Rotor** no menu de um spot. **Ctrl+Alt+J** envia parada. O Rotor PU2PTU recebe o rumo do logger e usa o perfil serial conectado. [Documentação do N1MM+](https://n1mmwp.hamdocs.com/setup/interfacing/)
+
+A opção **Manter posição se o alvo já estiver no feixe** usa metade da abertura total de −3 dB em cada lado do azimute atual. Por exemplo, com 60° de abertura, um alvo a até 30° do rumo atual mantém a posição. A opção começa desmarcada.
 
 ## Velocidade máxima
 
-Escolha **Velocidade máxima** na coluna esquerda. O valor só é considerado confirmado após a resposta do Arduino. O mesmo limite vale para controle manual no PC, botões físicos e automático.
+No perfil **PU2PTU**, escolha **Velocidade máxima** na coluna esquerda. O valor só é considerado confirmado após a resposta do Arduino. O mesmo limite vale para controle manual no PC, botões físicos e automático.
 
 | Nível | PWM máximo / 255 |
 |---|---:|
@@ -69,21 +77,25 @@ Um Uno com EEPROM sem uso começa no nível 6, igual ao máximo anterior. Se os 
 
 Use **+ / −** ou a roda do mouse para alterar o zoom até a visão global. Arraste o mapa para navegar ou use as teclas de seta com foco no mapa. **Centralizar na estação** retorna à posição configurada e **Mostrar estação e destino** enquadra a rota. A projeção Web Mercator aceita estação entre −85° e +85° de latitude.
 
-O cone azul acompanha o azimute atual recebido do Arduino. A linha central indica o eixo e a largura representa a abertura total configurada na estação. A opacidade começa em 22% e pode ser ajustada de 5% a 60% no mapa. Sem telemetria válida, o cone é ocultado; em simulação segue o rotor simulado.
+O cone azul acompanha o azimute recebido da controladora. A linha central indica o eixo e a largura representa a abertura total configurada na estação. A opacidade vai de 5% a 60%. **Raio do cone** ajusta o comprimento visual em pixels. Na simulação, o cone segue a posição simulada.
 
-O cone tem comprimento visual fixo no mapa. Ele representa a direção e a abertura da antena.
+Com um destino válido, a linha laranja indica o **short path** pela geodésica WGS84. A linha roxa indica o **long path** como o arco maior de um grande círculo. A legenda fica no canto inferior direito do mapa.
 
 ## Apontar por ângulo, grid ou ponto no mapa
 
 Digite um ângulo de 0° a 360° e pressione **APONTAR** ou Enter no campo. Para grid:
 
 1. Configure a estação.
-2. Digite um destino Maidenhead de até 6 caracteres e clique **Calcular**. Isso só calcula azimute e distância.
+2. Digite um destino Maidenhead de até 8 caracteres e clique **Calcular** para ver o azimute e a distância.
 3. Confira o resultado e clique **APONTAR PARA O GRID**.
 
-Para escolher um ponto no mapa, clique onde quer apontar, confira o azimute e a distância e use **APONTAR PARA O DESTINO**. O mapa desenha em laranja a geodésica WGS84 até o destino. O campo de ângulo digitado funciona de forma independente. O cálculo funciona sem internet.
+Para escolher um ponto no mapa, clique onde quer apontar, confira o azimute e a distância e use **APONTAR PARA O DESTINO**. O apontamento pelo mapa usa o rumo do short path. O cálculo de ângulo e distância também funciona sem internet.
 
-ESQ/DIR giram enquanto pressionados. Soltar, retirar o mouse ou perder o foco interrompe o JOG. PARAR e Esc cancelam o movimento. As setas esquerda e direita comandam giro manual quando o foco está em um dos três botões de movimento. Limites, escolha do caminho mecânico, rampas e tempo máximo são aplicados pelo firmware.
+Para buscar por indicativo, digite-o em **Destino por indicativo** e clique **Buscar no QRZ**. Entre na conta quando solicitado. As credenciais ficam em memória durante a execução. O QRZ.com pode exigir assinatura para retornar localização pela API. Quando a consulta devolver coordenadas ou grid, confira a estação no mapa e clique **APONTAR PARA O DESTINO**. [Documentação do QRZ.com](https://www.qrz.com/docs/xml/current_spec.html)
+
+Para memorizar uma direção, clique **Gravar posição atual** e escolha um dos seis botões numerados. Em operação normal, clique em um botão preenchido para apontar para a memória correspondente.
+
+ESQ/DIR giram enquanto pressionados. Soltar, retirar o mouse ou perder o foco solicita a parada. PARAR e Esc também solicitam a parada. As setas esquerda e direita comandam giro manual quando o foco está em um dos três botões de movimento. Na controladora PU2PTU, o firmware aplica limites, escolha do caminho mecânico, rampas e tempo máximo.
 
 ## Mapas, conexão e ícone
 
@@ -101,6 +113,8 @@ O instalador mantém o host `Python/Rotor_PU2PTU.exe`, ícone próprio nos atalh
 | `Windows/rotor_i18n.py` | Traduções e bandeiras |
 | `Windows/rotor_map.py` | Mapa, configuração e cache |
 | `Windows/rotor_geo.py` | Grid, projeção e geodésicas |
+| `Windows/rotor_gs232.py` | Perfis seriais e leitura de posição GS-232 |
+| `Windows/rotor_network.py` | Mensagens N1MM+ e consulta QRZ.com |
 | `Windows/rotor_windows.py` | Identidade e ícones nativos |
 | `Arduino/rotor_1_2/rotor_1_2.ino` | Firmware completo desta versão |
 | `Arduino/GUIA_FIRMWARE_1.2.md` | Ligações, operação local e ensaio |

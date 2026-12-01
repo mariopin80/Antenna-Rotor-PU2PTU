@@ -7,6 +7,8 @@ from geographiclib.geodesic import Geodesic
 TILE_SIZE = 256
 MAX_LAT = 85.0
 MAX_ZOOM = 18.0
+MAX_LOCATOR_LENGTH = 8
+GREAT_CIRCLE = Geodesic(Geodesic.WGS84.a, 0)
 
 
 def number(value, minimum, maximum, label):
@@ -20,10 +22,10 @@ def number(value, minimum, maximum, label):
 
 
 def locator_center(text):
-    """Centro do Maidenhead de 2, 4 ou 6 caracteres; sem geocodificação online."""
+    """Centro da célula Maidenhead, da precisão de campo à estendida."""
     grid = str(text).strip().upper()
-    if not re.fullmatch(r'[A-R]{2}(?:[0-9]{2}(?:[A-X]{2})?)?', grid):
-        raise ValueError('Grid inválido. Use 2, 4 ou 6 caracteres, como GG66 ou GG66dr.')
+    if not re.fullmatch(r'[A-R]{2}(?:[0-9]{2}(?:[A-X]{2}(?:[0-9]{2})?)?)?', grid):
+        raise ValueError('Grid inválido. Use 2, 4, 6 ou 8 caracteres, como GG66dr12.')
     lon = -180 + (ord(grid[0])-65)*20
     lat = -90 + (ord(grid[1])-65)*10
     dx, dy = 20.0, 10.0
@@ -31,10 +33,14 @@ def locator_center(text):
         lon += int(grid[2])*2
         lat += int(grid[3])
         dx, dy = 2.0, 1.0
-    if len(grid) == 6:
+    if len(grid) >= 6:
         lon += (ord(grid[4])-65)/12
         lat += (ord(grid[5])-65)/24
         dx, dy = 1/12, 1/24
+    if len(grid) == MAX_LOCATOR_LENGTH:
+        dx, dy = dx / 10, dy / 10
+        lon += int(grid[6]) * dx
+        lat += int(grid[7]) * dy
     return lat+dy/2, lon+dx/2
 
 
@@ -138,6 +144,17 @@ def geodesic_path(lat1, lon1, lat2, lon2):
     count = max(16, math.ceil(line.s13 / 100_000))
     mask = Geodesic.LATITUDE | Geodesic.LONGITUDE | Geodesic.LONG_UNROLL
     points = [line.Position(line.s13 * i / count, mask) for i in range(count + 1)]
+    return [(point['lat2'], point['lon2']) for point in points]
+
+
+def long_geodesic_path(lat1, lon1, lat2, lon2):
+    """Arco maior do grande círculo entre a estação e o destino."""
+    short = GREAT_CIRCLE.Inverse(lat1, lon1, lat2, lon2)
+    line = GREAT_CIRCLE.Line(lat1, lon1, short['azi1'] + 180)
+    arc = 360 - short['a12']
+    count = math.ceil(arc)
+    mask = Geodesic.LATITUDE | Geodesic.LONGITUDE | Geodesic.LONG_UNROLL
+    points = [line.ArcPosition(arc * i / count, mask) for i in range(count + 1)]
     return [(point['lat2'], point['lon2']) for point in points]
 
 

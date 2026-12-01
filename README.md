@@ -4,15 +4,17 @@
 
 An antenna rotor controller with **Arduino Uno firmware** and a **Windows control and map application**. It reads an analog position sensor, drives a DC motor through a BTS7960/IBT-2 bridge and offers local buttons as well as USB serial control.
 
-**Author:** Mario Pin, PU2PTU · **Windows application:** 1.3.1 · **Arduino firmware:** 1.2
+**Author:** Mario Pin, PU2PTU · **Windows application:** 1.4.0 · **Arduino firmware:** 1.2
 
 ![Windows 1.3.0 interface in simulation](Interface_1.3.png)
 
 ## Features
 
-- Live azimuth, mechanical position, end-limit indication, manual left/stop/right controls and automatic pointing to an angle.
-- Pointing to a Maidenhead grid locator (2, 4 or 6 characters) or a map point using station coordinates and WGS84 geodesics.
-- OpenStreetMap with global zoom, dragging, station and target framing, and an adjustable **total −3 dB beamwidth** orientation cone.
+- Serial azimuth control with PU2PTU, GS-232A and GS-232B profiles. Select the COM port and baud rate in station settings.
+- Pointing to an angle, one of six saved positions, a Maidenhead locator (2, 4, 6 or 8 characters) or a map point.
+- N1MM+ pointing and stop commands on the same PC, with an option to hold position when the target is already within the beam.
+- QRZ.com callsign lookup and a target preview with azimuth and distance before pointing.
+- OpenStreetMap with short and long paths, global zoom, and an orientation cone with adjustable −3 dB beamwidth, radius and opacity.
 - Adjustable command panel with always-visible azimuth and manual controls, including a green highlight for the active direction.
 - Six maximum PWM levels, saved in the Arduino EEPROM and adjustable from Windows or the two physical buttons.
 - Smooth acceleration/deceleration, electronic travel limits, sensor/stall/time faults, physical-button priority, local configuration lockout and stop on loss of remote contact.
@@ -51,8 +53,8 @@ The TFT's `SDA`/`SCL` labels refer to **SPI**, not Uno I²C pins A4/A5. Uno digi
 | Arduino sketch | Arduino IDE, Arduino Uno AVR core, **Adafruit GFX Library**, **Adafruit ST7735 and ST7789 Library**, and **Adafruit BusIO** dependency. `SPI` and `EEPROM` are supplied by the AVR environment. |
 
 1. Download the current installer from [Releases](https://github.com/mariopin80/Antenna-Rotor-PU2PTU/releases) and install it on Windows, or run `Windows/INSTALAR.bat` followed by `Windows/INICIAR.bat` from a source checkout.
-2. Open [`rotor_1_2.ino`](Arduino/rotor_1_2/rotor_1_2.ino), select **Arduino Uno** and its port, then compile and upload. **Windows 1.3.1 needs firmware 1.2 and serial protocol 2**; installing the desktop app does not flash the Uno.
-3. Close the Arduino Serial Monitor, connect the Uno by USB, select its COM port in the Windows app and wait for identification and the saved speed level.
+2. For the **PU2PTU** profile, use [Arduino firmware 1.2](Arduino/rotor_1_2/rotor_1_2.ino) with serial protocol 2 at 115200 baud. Close the Arduino Serial Monitor before connecting.
+3. Open **Station settings → Connection**, select the controller protocol, COM port and baud rate, then apply the settings and click **Connect**.
 
 To explore the interface without hardware, launch the installed **Rotor PU2PTU - Simulacao** shortcut or run `Windows/SIMULAR.bat`. Map tiles for new areas need internet; USB control and grid calculations do not.
 
