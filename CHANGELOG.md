@@ -2,6 +2,14 @@
 
 As versões do aplicativo Windows e do firmware são independentes.
 
+## Windows 1.4.0 / firmware 1.2 — 01/12/2026
+
+- Perfis seriais PU2PTU, GS-232A e GS-232B com porta COM e taxa configuráveis.
+- Botão único de conexão com indicação do estado, protocolo, porta e taxa.
+- Apontamento e parada pelo N1MM+ com opção de manter a posição dentro do feixe.
+- Grids Maidenhead de até oito caracteres, seis posições salvas e busca de indicativos no QRZ.com.
+- Short path e long path com legenda, ajuste independente do raio do cone e botões da configuração alinhados à esquerda.
+
 ## Windows 1.3.1 / firmware 1.2 — 01/12/2026
 
 - Ajuste da largura da lateral, azimute e comandos manuais fixos e realce verde de ESQ/DIR em uso.

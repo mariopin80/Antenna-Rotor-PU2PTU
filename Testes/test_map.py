@@ -20,9 +20,13 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(locator_center('GG66'),(-23.5,-47.0))
         self.assertEqual(locator_center('GG'),(-25.0,-50.0))
         self.assertEqual(canonical_locator(' gg66DR '),'GG66dr')
+        self.assertEqual(canonical_locator('gg66DR12'), 'GG66dr12')
+        lat8, lon8 = locator_center('GG66dr12')
+        self.assertAlmostEqual(lat8, lat - .25 / 24)
+        self.assertAlmostEqual(lon8, lon - .35 / 12)
 
     def test_locator_invalid(self):
-        for grid in ('','GG6','GG66d','GG66dra','SS66aa','GG66yy','GG6Xdr','12ABCD','GG-66'):
+        for grid in ('','GG6','GG66d','GG66dra','SS66aa','GG66yy','GG6Xdr','12ABCD','GG-66','GG66dr1A'):
             with self.assertRaises(ValueError):locator_center(grid)
 
     def test_station(self):
@@ -75,6 +79,15 @@ class GeometryTests(unittest.TestCase):
             x, y = screen_point(lat, lon, view, view.zoom, 850, 650)
             self.assertTrue(0 < x < 850 and 0 < y < 650)
 
+    def test_long_route_reaches_same_target_after_going_the_other_way(self):
+        route = long_geodesic_path(-20, 155, -23, -170)
+        self.assertEqual(route[0], (-20, 155))
+        self.assertAlmostEqual(route[-1][0], -23)
+        self.assertAlmostEqual(route[-1][1], -170)
+        self.assertLess(route[1][1], 155)
+        self.assertGreater(len(route), 300)
+        self.assertTrue(all(abs(b[1] - a[1]) < 5 for a, b in zip(route, route[1:])))
+
     def test_dateline_and_center(self):
         s=Station('s',0,179.8)
         self.assertEqual(screen_point(0,179.8,s,8,800,600),(400,300))
@@ -99,15 +112,17 @@ class StorageTests(unittest.TestCase):
             store=SettingsStore(f)
             d=store.load()
             self.assertIsNone(d['station'])
-            d.update(station=Station.from_values('PU2PTU',grid='GG66dr'),opening=48.,opacity=.25,
-                     target_grid='GG67aa', view=MapView(-20, 110, 4.5), sidebar_width=413)
+            d.update(station=Station.from_values('PU2PTU',grid='GG66dr12'),opening=48.,opacity=.25,
+                     target_grid='GG67aa42', view=MapView(-20, 110, 4.5), sidebar_width=413,
+                     cone_radius=280)
             store.save(d)
             new=store.load()
             self.assertEqual(new['station'],d['station'])
             self.assertEqual(new['opening'],48)
-            self.assertEqual(new['target_grid'],'GG67aa')
+            self.assertEqual(new['target_grid'],'GG67aa42')
             self.assertEqual(new['view'], d['view'])
             self.assertEqual(new['sidebar_width'], 413)
+            self.assertEqual(new['cone_radius'], 280)
             store.path.write_text('{bad json')
             self.assertIsNone(store.load()['station'])
 

@@ -1,6 +1,6 @@
-# Recriar o instalador Windows x64 1.3.1
+# Recriar o instalador Windows x64 1.4.0
 
-Para usar o programa, baixe `Rotor_PU2PTU_1.3.1_Setup_x64.exe` no release. O operador não precisa instalar Python ou NSIS.
+Para usar o programa, baixe `Rotor_PU2PTU_1.4.0_Setup_x64.exe` no release. O instalador inclui o runtime e as dependências.
 
 ## Windows
 
@@ -18,10 +18,10 @@ O Python de build precisa de pip. O aplicativo sempre recebe o runtime Windows 3
 
 ## Conteúdo e identidade
 
-`installer.cfg` inclui `rotor_pc`, `rotor_geo`, `rotor_map`, `rotor_windows` e `rotor_i18n`, além das dependências. `startup.py` prepara Tcl/Tk e DLLs. O atalho de simulação usa `rotor_sim.py`. `rotor.nsi` define interface do instalador em português, instalação por usuário, ícone, atalhos e desinstalação. O idioma do aplicativo é escolhido pelas cinco bandeiras na própria janela.
+`installer.cfg` inclui a interface, o mapa, os perfis seriais e as integrações do aplicativo. `startup.py` prepara Tcl/Tk e DLLs. O atalho de simulação usa `rotor_sim.py`. `rotor.nsi` define interface do instalador em português, instalação por usuário, ícone, atalhos e desinstalação. O idioma do aplicativo é escolhido pelas cinco bandeiras na própria janela.
 
 A receita prepara Pynsist com `--no-makensis`, gera `Python/Rotor_PU2PTU.exe` com `brand_runtime.py` e compila NSIS. O host é cópia do Pythonw com recursos PE de ícone/versão substituídos; código, ponto de entrada e imports são preservados. A assinatura do original não é atribuída à cópia modificada, e os binários oficiais originais ficam incluídos. LIEF é dependência apenas de build.
 
-A instalação não altera PATH nem instalações de Python existentes, e não grava o Arduino. O aplicativo 1.3.1 exige firmware 1.2/protocolo 2. A desinstalação preserva configurações e cache em `%APPDATA%\RotorPU2PTU`.
+O perfil PU2PTU usa o firmware 1.2 com protocolo 2. A desinstalação preserva configurações e cache em `%APPDATA%\RotorPU2PTU`.
 
 Referências: [Pynsist](https://pynsist.readthedocs.io/en/latest/cfgfile.html), [NSIS Modern UI](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html).

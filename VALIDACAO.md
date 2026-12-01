@@ -1,3 +1,16 @@
+# Validação — Windows 1.4.0 / Arduino 1.2 — 01/12/2026
+
+- 47 testes Python aprovados em Linux com Tk e duas variantes seriais GS-232 exercitadas por portas virtuais. A verificação `WM_GETICON` exige Windows.
+- A suíte cobriu apontamento e parada pelo N1MM+ com datagramas UDP no computador, supressão de giro ao cruzar o Norte, gravação e uso de posições salvas e busca com respostas simuladas do QRZ.com.
+- A interface foi testada a 980 × 720 nas escalas de 100%, 125% e 150%. Os testes conferiram grid de oito caracteres, legenda das rotas, uso da posição lida e ajuste do raio do cone.
+- 25 cenários do firmware Arduino aprovados com entradas e saídas simuladas.
+- Instalador extraído com 7-Zip e aprovado em 34 verificações estáticas, incluindo arquivos idênticos aos fontes, identificadores de versão, runtime x64, ícones, atalhos e SHA-256.
+- A instalação nativa em Windows, os ensaios em controladoras físicas e a consulta autenticada ao QRZ.com permanecem pendentes.
+
+Use `python -m unittest discover -s Testes -v` com `ROTOR_TEST_UI=1` e um display ativo. Para os cenários do firmware, execute `python Testes/executar_firmware.py`.
+
+---
+
 # Validação — Windows 1.3.1 / Arduino 1.2 — 01/12/2026
 
 - 40 testes Python aprovados em Linux com Tk e porta serial virtual. O teste `WM_GETICON` exige Windows.
