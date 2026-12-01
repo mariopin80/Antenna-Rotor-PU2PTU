@@ -34,7 +34,8 @@ jobs:
           apt-get install -y --no-install-recommends \
             ca-certificates git gh g++ nsis msitools 7zip python3-venv \
             python3-tk xvfb xauth fonts-dejavu-core
-          git init
+          git init --quiet
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git fetch --depth 1 origin "$ROTOR_COMMIT"
           git checkout --detach FETCH_HEAD
