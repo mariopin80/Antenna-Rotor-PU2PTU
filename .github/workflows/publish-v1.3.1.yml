@@ -1,0 +1,105 @@
+name: Publish Rotor PU2PTU v1.3.1
+
+on:
+  push:
+    branches:
+      - release/v1.3.1
+    paths:
+      - .github/workflows/publish-v1.3.1.yml
+
+concurrency:
+  group: publish-rotor-v1.3.1
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.repository == 'mariopin80/Antenna-Rotor-PU2PTU'
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      ROTOR_COMMIT: 7ff18e4d1abd27d7313b89fb478bd7f1f416a040
+      ROTOR_TAG: v1.3.1
+      ROTOR_FILENAME: Rotor_PU2PTU_1.3.1_Setup_x64.exe
+    steps:
+      - name: Prepare build tools and fetch the validated source
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git gh g++ nsis msitools 7zip python3-venv \
+            python3-tk xvfb xauth fonts-dejavu-core
+          git init
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth 1 origin "$ROTOR_COMMIT"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$ROTOR_COMMIT"
+          python3 -m venv "$RUNNER_TEMP/rotor-venv"
+          "$RUNNER_TEMP/rotor-venv/bin/python" -m pip install \
+            'pynsist==2.8' 'lief==0.17.6' -r Windows/requirements.txt
+
+      - name: Verify the application and build the Windows x64 installer
+        run: |
+          rotor_python="$RUNNER_TEMP/rotor-venv/bin/python"
+          xvfb-run -a env ROTOR_TEST_UI=1 "$rotor_python" -m unittest discover -s Testes -v
+          "$rotor_python" Testes/executar_firmware.py
+          "$rotor_python" Windows/Instalador/build_installer.py --work-dir "$RUNNER_TEMP/rotor-build"
+          rotor_setup="$(dirname "$GITHUB_WORKSPACE")/$ROTOR_FILENAME"
+          7z t "$rotor_setup"
+          "$rotor_python" - "$rotor_setup" "$RUNNER_TEMP/rotor-release-notes.md" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          import lief
+
+          installer, notes_path = map(Path, sys.argv[1:])
+          manifest = json.loads(Path('Windows/Instalador/BUILD_MANIFEST.json').read_text())
+          digest = hashlib.sha256(installer.read_bytes()).hexdigest()
+          size = installer.stat().st_size
+          assert manifest['installer'] == installer.name
+          assert (manifest['sha256'], manifest['size_bytes']) == (digest, size)
+          image = lief.PE.parse(str(installer))
+          assert image.header.machine == lief.PE.Header.MACHINE_TYPES.AMD64
+          version = image.resources_manager.version[0].file_info
+          assert (version.file_version_ms, version.file_version_ls) == (0x10003, 0x10000)
+          notes = Path('RELEASE_NOTES_1.3.1.md').read_text(encoding='utf-8')
+          notes = re.sub(r'(?m)^\*\*Tamanho\*\*.*$', f'**Tamanho** {size:,} bytes'.replace(',', '.'), notes)
+          notes = re.sub(r'(?m)^\*\*SHA-256\*\*.*$', f'**SHA-256** {chr(96)}{digest}{chr(96)}', notes)
+          notes_path.write_text(notes, encoding='utf-8')
+          print(f'{installer.name}: {size} bytes, SHA-256 {digest}')
+          PY
+
+      - name: Publish and verify the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rotor_setup="$(dirname "$GITHUB_WORKSPACE")/$ROTOR_FILENAME"
+          if gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            test "$(gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)" = "$ROTOR_COMMIT"
+            test "$(gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          else
+            gh release create "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$ROTOR_COMMIT" --title "Rotor PU2PTU $ROTOR_TAG" \
+              --notes-file "$RUNNER_TEMP/rotor-release-notes.md" --draft
+          fi
+
+          if ! gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
+             grep -Fxq "$ROTOR_FILENAME"; then
+            gh release upload "$ROTOR_TAG" "$rotor_setup" --repo "$GITHUB_REPOSITORY"
+          fi
+
+          mkdir -p "$RUNNER_TEMP/rotor-download"
+          gh release download "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$ROTOR_FILENAME" --dir "$RUNNER_TEMP/rotor-download"
+          cmp "$rotor_setup" "$RUNNER_TEMP/rotor-download/$ROTOR_FILENAME"
+          gh release edit "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" \
+            --notes-file "$RUNNER_TEMP/rotor-release-notes.md" --draft=false --latest
+          gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets
