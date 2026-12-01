@@ -4,15 +4,16 @@
 
 Controlador de rotor de antena com **firmware para Arduino Uno** e **aplicativo Windows com mapa**. Lê um sensor analógico de posição, aciona o motor CC por um BTS7960/IBT-2 e permite comando local pelos botões ou remoto pela USB.
 
-**Autor:** Mario Pin, PU2PTU · **Aplicativo Windows:** 1.3.0 · **Firmware Arduino:** 1.2
+**Autor:** Mario Pin, PU2PTU · **Aplicativo Windows:** 1.3.1 · **Firmware Arduino:** 1.2
 
-![Interface Windows em simulação](Interface_1.3.png)
+![Interface Windows 1.3.0 em simulação](Interface_1.3.png)
 
 ## Recursos
 
 - Azimute e posição mecânica em tempo real, indicação dos limites, comandos ESQ/PARAR/DIR e apontamento automático para um ângulo.
-- Apontamento para grid Maidenhead de 2, 4 ou 6 caracteres, calculado a partir da estação por geodésica WGS84.
-- Mapa OpenStreetMap centrado na estação, raio e opacidade ajustáveis e cone direcional com a **abertura total de −3 dB** configurada. O cone indica orientação, não prevê cobertura de rádio.
+- Apontamento para grid Maidenhead de 2, 4 ou 6 caracteres ou ponto no mapa, calculado a partir da estação por geodésica WGS84.
+- Mapa OpenStreetMap com zoom global, navegação por arraste, enquadramento da estação e do destino e cone de orientação com **abertura total de −3 dB** ajustável.
+- Painel ajustável com azimute e comandos manuais sempre visíveis. O botão de direção fica verde durante o acionamento.
 - Seis níveis máximos de PWM, salvos na EEPROM do Uno e ajustáveis pelo Windows ou pelos dois botões físicos.
 - Rampas de aceleração/desaceleração, limites eletrônicos, falhas de sensor/travamento/tempo, prioridade dos botões locais e parada por perda do contato remoto.
 - Interface em inglês, português, espanhol, alemão e russo; simulação no Windows sem Arduino.
@@ -50,7 +51,7 @@ As etiquetas `SDA`/`SCL` do TFT indicam **SPI**, não os pinos I²C A4/A5. As sa
 | Sketch Arduino | Arduino IDE, core AVR do Uno, **Adafruit GFX Library**, **Adafruit ST7735 and ST7789 Library** e dependência **Adafruit BusIO**. `SPI` e `EEPROM` vêm com o ambiente AVR. |
 
 1. Baixe o instalador em [Releases](https://github.com/mariopin80/Antenna-Rotor-PU2PTU/releases), ou execute `Windows/INSTALAR.bat` e depois `Windows/INICIAR.bat` a partir dos fontes.
-2. Abra [`rotor_1_2.ino`](Arduino/rotor_1_2/rotor_1_2.ino), selecione **Arduino Uno** e a porta, compile e grave. **O Windows 1.3.0 exige firmware 1.2 e protocolo serial 2**; instalar o programa não grava o Uno.
+2. Abra [`rotor_1_2.ino`](Arduino/rotor_1_2/rotor_1_2.ino), selecione **Arduino Uno** e a porta, compile e grave. **O Windows 1.3.1 exige firmware 1.2 e protocolo serial 2**; instalar o programa não grava o Uno.
 3. Feche o Monitor Serial, conecte o Uno por USB, selecione a COM no aplicativo e aguarde identificação e leitura do nível salvo.
 
 Para explorar sem hardware, use o atalho instalado **Rotor PU2PTU - Simulacao** ou `Windows/SIMULAR.bat`. Novas regiões do mapa exigem internet; USB e cálculo de grid funcionam sem ela.
@@ -58,11 +59,11 @@ Para explorar sem hardware, use o atalho instalado **Rotor PU2PTU - Simulacao** 
 ## Como usar
 
 1. Abra **Configurar estação** acima do mapa. Informe nome/indicativo e coordenadas WGS84 (Sul/Oeste negativos) ou grid Maidenhead. Ajuste a **abertura total de −3 dB**: 60° desenha ±30° em torno do eixo.
-2. Ajuste o raio do mapa e o limite de velocidade. Na simulação, experimente ESQ/PARAR/DIR, apontamento por ângulo e cálculo por grid antes de comandar o motor.
-3. No modo real, segure **ESQ** ou **DIR** para girar e solte para parar; use **PARAR** ou Esc para cancelar. Digite 0–360° e clique **APONTAR**, ou informe um grid, calcule azimute/distância e então mande apontar.
+2. Arraste ou ajuste o zoom para explorar o mapa. Na simulação, experimente ESQ/PARAR/DIR e ajuste o limite de velocidade antes de comandar o motor.
+3. No modo real, segure **ESQ** ou **DIR** para girar e solte para parar. Use **PARAR** ou Esc para cancelar. Digite 0–360° e clique **APONTAR**, ou confira a prévia de um grid ou ponto no mapa e mande apontar.
 4. No controlador físico, segure ESQ/DIR para mover. Pressionar **ambos** durante movimento para imediatamente. Com o rotor já parado, segure ambos por cerca de **2 segundos**, solte, altere o nível com ESQ/DIR e pressione ambos para salvar.
 
-![Configuração da estação e do feixe](Configuracao_1.3.png)
+![Configuração da estação e do feixe na versão 1.3.0](Configuracao_1.3.png)
 
 | Nível | PWM máximo / 255 |
 | ---: | ---: |

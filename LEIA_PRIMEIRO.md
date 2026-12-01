@@ -1,18 +1,18 @@
-# Rotor PU2PTU — Windows 1.3.0 / Arduino 1.2
+# Rotor PU2PTU — Windows 1.3.1 / Arduino 1.2
 
 Autor: Mario Pin – PU2PTU
 
-A versão 1.3.0 traz coluna de comandos mais estreita, configuração de estação na própria janela, cinco idiomas e limite global de velocidade. O firmware 1.2 permite ajustar esse limite também pelos dois botões físicos e o mantém salvo sem computador.
+A versão 1.3.1 traz mapa navegável com visão global, seleção de pontos e painel lateral ajustável. O firmware 1.2 permite ajustar o limite de velocidade pelos dois botões físicos e o mantém salvo sem computador.
 
 ## Instalar ou atualizar
 
 1. Feche o aplicativo aberto.
-2. Grave `Arduino/rotor_1_2/rotor_1_2.ino` na placa **Arduino Uno**, conforme `Arduino/GUIA_FIRMWARE_1.2.md`.
-3. Execute **Rotor_PU2PTU_1.3.0_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
+2. Se o **Arduino Uno** ainda usa uma versão anterior do firmware, grave `Arduino/rotor_1_2/rotor_1_2.ino` conforme o guia `Arduino/GUIA_FIRMWARE_1.2.md`.
+3. Execute **Rotor_PU2PTU_1.3.1_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
 4. Abra pelo atalho **Rotor PU2PTU**. Para experimentar sem Arduino, use **Rotor PU2PTU - Simulacao** no menu Iniciar.
 5. Selecione a COM e conecte. Feche antes o Monitor Serial da IDE. Aguarde a identificação e a leitura do limite salvo.
 
-O aplicativo 1.3.0 exige o firmware 1.2 e protocolo 2. A interface antiga 1.2.1 não é compatível com esse novo protocolo. O instalador inclui Python, Tcl/Tk e as bibliotecas, mas não grava o Arduino.
+O aplicativo 1.3.1 exige o firmware 1.2 e protocolo 2. A interface antiga 1.2.1 não é compatível com esse novo protocolo. O instalador inclui Python, Tcl/Tk e as bibliotecas, mas não grava o Arduino.
 
 A pasta inicial é `%LOCALAPPDATA%\Programs\RotorPU2PTU`, por usuário. As configurações anteriores são reutilizadas em `%APPDATA%\RotorPU2PTU`; o desinstalador preserva essa pasta. Não é necessário Python instalado para usar o instalador.
 
@@ -20,7 +20,7 @@ Para executar pelos fontes, instale Python 3.11/3.12 com Tcl/Tk e execute `Windo
 
 ## Painel de comandos e idiomas
 
-A coluna esquerda tem 234 px, 60% dos 390 px anteriores. ESQ, PARAR e DIR continuam lado a lado. Em janelas baixas o painel pode ser rolado para alcançar os itens inferiores. O mapa aproveita a largura restante.
+A coluna esquerda começa com 390 px. Arraste a divisória para ajustar a largura. O azimute e os botões **ESQ**, **PARAR** e **DIR** ficam na parte fixa. A parte de baixo pode ser rolada. Enquanto você pressiona **ESQ** ou **DIR**, o botão correspondente fica verde.
 
 As pequenas bandeiras no canto inferior direito selecionam inglês (EUA), português (Brasil), espanhol (Espanha), alemão (Alemanha) e russo (Rússia). A troca é imediata e não apaga campos em edição. O idioma fica salvo entre execuções; os códigos do protocolo e os dados da estação independem dele.
 
@@ -29,13 +29,13 @@ As pequenas bandeiras no canto inferior direito selecionam inglês (EUA), portug
 Clique **Configurar estação** no alto do mapa. O formulário aparece na própria janela, no lugar do mapa, e contém:
 
 - Nome ou indicativo da estação.
-- Coordenadas WGS84 em graus decimais, com Sul e Oeste negativos; aceita ponto ou vírgula.
-- Alternativa por grid Maidenhead de 2, 4 ou 6 caracteres, como `GG66dr`; usa o centro da célula.
+- Coordenadas WGS84 em graus decimais, com Sul e Oeste negativos. Digite os valores usando ponto ou vírgula ou use **Selecionar no mapa**. Um clique preenche as coordenadas no formulário.
+- Grid Maidenhead de 2, 4 ou 6 caracteres, como `GG66dr`. O cálculo usa o centro da célula.
 - **Abertura total do feixe −3 dB**, de 1° a 360°. Por exemplo, 60° corresponde a ±30° em relação ao centro.
 
-**Aplicar configuração** salva e volta ao mapa. **Cancelar / Voltar ao mapa** descarta as alterações do formulário. Abrir a configuração solicita parada; aplicar os campos não movimenta o rotor. O formulário impede comandos de movimento enquanto estiver aberto.
+**Aplicar configurações** salva e volta ao mapa. **Cancelar** descarta o rascunho. Se preferir voltar do seletor sem escolher um ponto, clique em **Voltar à configuração**. Abrir a configuração solicita parada e bloqueia comandos de movimento durante a edição.
 
-A estação permanece no centro e o Norte fica para cima. A calibração do rotor deve usar Norte verdadeiro para coincidir com o mapa. Estação, feixe, raio, opacidade, último grid e idioma ficam em `%APPDATA%\RotorPU2PTU\mapa.json`.
+O Norte fica para cima. A calibração do rotor deve usar Norte verdadeiro para coincidir com o mapa. Estação, feixe, vista do mapa, opacidade, destino, largura da lateral e idioma ficam em `%APPDATA%\RotorPU2PTU\mapa.json`.
 
 ## Velocidade máxima
 
@@ -67,13 +67,13 @@ Um Uno com EEPROM sem uso começa no nível 6, igual ao máximo anterior. Se os 
 
 ## Escala e cone no mapa
 
-**Raio (km)** define a distância de referência entre 1 e 3.000 km. Selecione um valor ou digite e aplique. **+ / −** e a roda do mouse aproximam/afastam mantendo a estação no centro. A projeção Web Mercator aceita estação entre −85° e +85° de latitude.
+Use **+ / −** ou a roda do mouse para alterar o zoom até a visão global. Arraste o mapa para navegar ou use as teclas de seta com foco no mapa. **Centralizar na estação** retorna à posição configurada e **Mostrar estação e destino** enquadra a rota. A projeção Web Mercator aceita estação entre −85° e +85° de latitude.
 
 O cone azul acompanha o azimute atual recebido do Arduino. A linha central indica o eixo e a largura representa a abertura total configurada na estação. A opacidade começa em 22% e pode ser ajustada de 5% a 60% no mapa. Sem telemetria válida, o cone é ocultado; em simulação segue o rotor simulado.
 
-A extensão do cone acompanha o raio de referência do mapa. Não é uma previsão de alcance, cobertura, propagação ou sinal, e não inclui lóbulos secundários nem um diagrama medido da antena.
+O cone tem comprimento visual fixo no mapa. Ele representa a direção e a abertura da antena.
 
-## Apontar por ângulo ou grid
+## Apontar por ângulo, grid ou ponto no mapa
 
 Digite um ângulo de 0° a 360° e pressione **APONTAR** ou Enter no campo. Para grid:
 
@@ -81,13 +81,13 @@ Digite um ângulo de 0° a 360° e pressione **APONTAR** ou Enter no campo. Para
 2. Digite um destino Maidenhead de até 6 caracteres e clique **Calcular**. Isso só calcula azimute e distância.
 3. Confira o resultado e clique **APONTAR PARA O GRID**.
 
-O cálculo usa a menor geodésica WGS84 até o centro da célula. O destino aparece em laranja; o cone continua mostrando o apontamento atual. Grids mais curtos representam áreas maiores. Um destino coincidente com a estação é rejeitado por não definir direção. O cálculo funciona sem internet.
+Para escolher um ponto no mapa, clique onde quer apontar, confira o azimute e a distância e use **APONTAR PARA O DESTINO**. O mapa desenha em laranja a geodésica WGS84 até o destino. O campo de ângulo digitado funciona de forma independente. O cálculo funciona sem internet.
 
-ESQ/DIR giram enquanto pressionados. Soltar, retirar o mouse ou perder o foco interrompe o JOG. PARAR e Esc cancelam o movimento. As setas do teclado dentro de campos de edição não comandam o rotor. Limites, escolha do caminho mecânico, rampas e tempo máximo são aplicados pelo firmware.
+ESQ/DIR giram enquanto pressionados. Soltar, retirar o mouse ou perder o foco interrompe o JOG. PARAR e Esc cancelam o movimento. As setas esquerda e direita comandam giro manual quando o foco está em um dos três botões de movimento. Limites, escolha do caminho mecânico, rampas e tempo máximo são aplicados pelo firmware.
 
 ## Mapas, conexão e ícone
 
-A porta pode reiniciar o Uno ao abrir. O aplicativo espera a identificação, solicita parada e lê o limite antes de habilitar movimento; um alvo anterior nunca é retomado automaticamente.
+A porta pode reiniciar o Uno ao abrir. O aplicativo espera a identificação, solicita parada e lê o limite antes de habilitar movimento. Se a resposta inicial do limite faltar, consulta por até 2,5 s e pede reconexão se o prazo expirar. A perda de telemetria aparece como **Estado desconhecido** até restabelecer a comunicação.
 
 Os mosaicos OpenStreetMap são carregados por duas threads independentes da comunicação serial. O cache local mantém imagens por pelo menos sete dias e revalida por HTTP. Somente a vista atual é solicitada, sem download antecipado de regiões. Sem rede, mosaicos disponíveis continuam aparecendo; áreas ausentes são sinalizadas. O controle USB continua funcionando. O cache não acompanha o pacote, e a atribuição permanece visível no mapa.
 
@@ -106,6 +106,6 @@ O instalador mantém o host `Python/Rotor_PU2PTU.exe`, ícone próprio nos atalh
 | `Arduino/GUIA_FIRMWARE_1.2.md` | Ligações, operação local e ensaio |
 | `VALIDACAO.md` | Resultados e limites dos testes |
 
-A interface, o protocolo e a lógica foram testados em Linux; o firmware compilou para Uno. O equipamento físico e o Windows não estavam disponíveis nesta preparação. O ajuste do corte final de PWM discutido anteriormente não foi alterado nesta atualização.
+A interface e o protocolo foram testados em Linux com Tk, simulação e portas seriais virtuais. O instalador Windows x64 foi verificado por inspeção do conteúdo. A instalação em Windows e o teste de bancada permanecem pendentes.
 
 Dados de mapa: [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Avisos de terceiros: `Windows/Instalador/CREDITOS.txt`.

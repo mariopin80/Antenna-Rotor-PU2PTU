@@ -34,8 +34,8 @@ class UserInterfaceTests(unittest.TestCase):
 
     def test_map_grid_and_motor_controls(self):
         import tkinter as tk
-        from rotor_pc import RotorApp,Status
-        from rotor_geo import Station,locator_center,bearing_distance,destination,screen_point
+        from rotor_pc import JOG_GREEN, PANEL, RotorApp, Status
+        from rotor_geo import Station, locator_center, bearing_distance, bearing_tip, screen_point
         from rotor_map import TileStore
         from PIL import ImageTk
         with tempfile.TemporaryDirectory() as folder:
@@ -51,30 +51,47 @@ class UserInterfaceTests(unittest.TestCase):
             try:
                 pump(.4)
                 self.assertTrue(app.ready)
+                self.assertEqual(app.angle.get(), '')
+                self.assertEqual(app.move_button.cget('state'), 'disabled')
                 app.apply_station(Station.from_values('PU2PTU',grid='GG66dr'))
                 app.grid_destination.set('GG67aa')
                 az=app.calculate_grid()
                 expected,_=bearing_distance(*locator_center('GG66dr'),*locator_center('GG67aa'))
                 self.assertAlmostEqual(az,expected)
+                self.assertEqual(app.angle.get(), '')
                 self.assertEqual(app.link.mode,0)
+                app.grid_destination.set('GG66xa')
+                self.assertIsNone(app.map_panel.target)
+                self.assertEqual(app.grid_move_button.cget('state'), 'disabled')
+                app.move_grid()
+                self.assertEqual(app.link.mode, 0)
+                app.angle.set('150')
+                app.grid_destination.set('GG67aa')
+                app.calculate_grid()
+                self.assertEqual(app.angle.get(), '150')
                 app.move_grid();self.assertEqual(app.link.mode,3)
                 app.stop();self.assertEqual(app.link.mode,0)
                 app.start_jog(-1,'mouse');self.assertEqual(app.link.mode,2)
+                self.assertEqual(app.left_button.cget('bg'), JOG_GREEN)
+                self.assertEqual(app.right_button.cget('bg'), PANEL)
                 app.right_button.event_generate('<ButtonRelease-1>');root.update()
                 self.assertEqual(app.link.mode,0)
+                self.assertEqual(app.left_button.cget('bg'), PANEL)
+                app.start_jog(1, 'mouse')
+                self.assertEqual(app.right_button.cget('bg'), JOG_GREEN)
+                app.stop()
+                self.assertEqual(app.right_button.cget('bg'), PANEL)
                 # As setas nos campos e no controle de opacidade não iniciam JOG.
-                opacity_scale=next(w for row in app.map_panel.winfo_children() for w in row.winfo_children() if isinstance(w,tk.Scale))
-                for widget in (app.grid_entry,app.station_panel.opening_entry,app.map_panel.radius_combo,opacity_scale):
+                for widget in (app.grid_entry, app.entry, app.map_panel.opacity_scale):
                     widget.focus_force();root.update()
                     app.key_start(None,-1)
                     self.assertEqual(app.link.mode,0)
-                app.map_panel.set_opening(48);app.map_panel.radius_var.set('200')
-                app.map_panel.apply_scale();app.map_panel.change_opacity('24')
+                app.map_panel.set_opening(48);app.map_panel.change_opacity('24')
                 app.apply_status(Status(325,325,88.5,0,0,0,None,0,0))
                 root.update_idletasks();app.map_panel.redraw()
-                lat,lon=destination(app.map_panel.station.lat,app.map_panel.station.lon,335,100)
-                x,y=screen_point(lat,lon,app.map_panel.station,app.map_panel.zoom,
-                                 app.map_panel.canvas.winfo_width(),app.map_panel.canvas.winfo_height())
+                station, view = app.map_panel.station, app.map_panel.view
+                x,y = bearing_tip(screen_point(station.lat, station.lon, view, view.zoom, *app.map_panel.size()),
+                                  335, 60)
                 x,y=round(x),round(y)
                 before=app.map_panel.base.getpixel((x,y))
                 after=ImageTk.getimage(app.map_panel.photo).getpixel((x,y))
@@ -87,8 +104,10 @@ class UserInterfaceTests(unittest.TestCase):
                 app.grid_destination.set('')
                 app.apply_station(Station.from_values('Outra estação','-23','-47'))
                 self.assertIsNone(app.map_panel.target)
-                app.disconnect('Desconectado')
+                app.disconnect('reason_3')
                 self.assertIsNone(app.map_panel.azimuth)
+                self.assertEqual(app.motion_text.get(), app.t('unknown_motion'))
+                self.assertEqual(app.move_button.cget('state'), 'disabled')
                 self.assertFalse(errors)
             finally:
                 app.close()
@@ -111,8 +130,8 @@ class UserInterfaceTests(unittest.TestCase):
                 while time.monotonic()<end:root.update();time.sleep(.005)
             try:
                 pump(.3);self.assertTrue(app.ready)
-                app.apply_station(Station.from_values('PU2PTU',grid='GG66dr'))
                 self.assertEqual(app.speed_level,6)
+                app.angle.set('135')
                 app.speed_combo.current(2);app.change_speed()
                 self.assertEqual(app.move_button.cget('state'),'disabled')
                 pump();self.assertEqual(app.speed_level,3)
@@ -124,6 +143,27 @@ class UserInterfaceTests(unittest.TestCase):
                 self.assertFalse(any(isinstance(w,tk.Toplevel) for w in root.winfo_children()))
                 self.assertEqual(app.station_panel.winfo_toplevel(),root)
                 self.assertFalse(app.map_panel.winfo_ismapped())
+                app.station_panel.name.set('Rascunho')
+                app.calculate_grid()
+                self.assertEqual(app.station_panel.name.get(), 'Rascunho')
+                app.apply_station(Station.from_values('PU2PTU', '-23', '-47'))
+                app.station_panel.mode.set('grid')
+                app.station_panel.update_mode()
+                self.assertFalse(app.station_panel.commit())
+                app.station_panel.mode.set('coords')
+                app.station_panel.update_mode()
+                app.station_panel.pick_button.invoke()
+                pump()
+                self.assertTrue(app.settings_open)
+                self.assertEqual(app.left_button.cget('state'), 'disabled')
+                canvas = app.map_panel.canvas
+                canvas.event_generate('<ButtonPress-1>', x=170, y=175)
+                canvas.event_generate('<ButtonRelease-1>', x=170, y=175)
+                pump()
+                self.assertTrue(app.station_panel.winfo_ismapped())
+                self.assertEqual(app.station_panel.name.get(), 'Rascunho')
+                self.assertTrue(app.station_panel.lat.get() and app.station_panel.lon.get())
+                self.assertEqual(app.map_panel.station.lat, -23)
                 app.station_panel.opening_value.set('361')
                 self.assertFalse(app.station_panel.commit())
                 self.assertTrue(app.station_panel.error_text.get())
@@ -143,13 +183,94 @@ class UserInterfaceTests(unittest.TestCase):
                 self.assertEqual(str(app.speed_combo.cget('state')),'disabled')
                 self.assertEqual(app.stop_button.cget('state'),'normal')
                 root.update_idletasks()
-                self.assertEqual(app.left_panel.winfo_width(),234)
-                self.assertGreater(app.map_panel.winfo_width(),900)
+                self.assertEqual(app.left_panel.winfo_width(),390)
+                self.assertGreater(app.map_panel.winfo_width(),850)
                 self.assertFalse(errors)
             finally:
                 app.close()
                 try:root.update()
                 except tk.TclError:pass
+
+    def test_drag_global_zoom_and_click_target(self):
+        import tkinter as tk
+        from rotor_geo import Station
+        from rotor_map import TileStore
+        from rotor_pc import RotorApp
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            app = RotorApp(root, True, settings_dir=folder, tile_store=TileStore(Path(folder) / 'tiles', online=False))
+            try:
+                root.update()
+                time.sleep(.15)
+                root.update()
+                station = Station.from_values('Estação', '-23', '-47')
+                app.apply_station(station)
+                view = app.map_panel.current_view()
+                canvas = app.map_panel.canvas
+                canvas.event_generate('<ButtonPress-1>', x=160, y=160)
+                canvas.event_generate('<B1-Motion>', x=250, y=170)
+                canvas.event_generate('<ButtonRelease-1>', x=250, y=170)
+                root.update()
+                self.assertNotEqual(app.map_panel.current_view(), view)
+                self.assertIsNone(app.map_panel.target)
+                canvas.focus_force()
+                root.update()
+                view = app.map_panel.current_view()
+                canvas.event_generate('<KeyPress-Right>')
+                root.update()
+                self.assertNotEqual(app.map_panel.current_view(), view)
+                self.assertEqual(app.link.mode, 0)
+                app.map_panel.center_button.invoke()
+                self.assertAlmostEqual(app.map_panel.current_view().lon, station.lon)
+                app.map_panel.zoom_by(-30)
+                width, height = app.map_panel.size()
+                x, y = int(width * .82), int(height * .35)
+                canvas.event_generate('<ButtonPress-1>', x=x, y=y)
+                canvas.event_generate('<ButtonRelease-1>', x=x, y=y)
+                root.update()
+                self.assertGreater(app.map_panel.target[4], 3000)
+                self.assertEqual(app.link.mode, 0)
+                app.map_panel.fit_button.invoke()
+                self.assertTrue(app.map_panel.route)
+                app.save_settings()
+                self.assertEqual(app.settings_store.load()['target_point'], app.map_panel.target[1:3])
+            finally:
+                app.close()
+
+    def test_fixed_motion_controls_at_windows_dpi_scales(self):
+        import tkinter as tk
+        from rotor_map import TileStore
+        from rotor_pc import RotorApp, Status
+
+        for dpi in (96, 120, 144):
+            with self.subTest(dpi=dpi), tempfile.TemporaryDirectory() as folder:
+                root = tk.Tk()
+                initial_scale = root.tk.call('tk', 'scaling')
+                root.tk.call('tk', 'scaling', dpi / 72)
+                app = RotorApp(root, settings_dir=folder,
+                               tile_store=TileStore(Path(folder) / 'tiles', online=False))
+                try:
+                    root.geometry('980x720')
+                    app.apply_status(Status(125, 125, 35, 0, 0, 0, None, 0, 0))
+                    root.update()
+                    self.assertEqual(app.left_panel.winfo_width(), 390)
+                    sash_x, sash_y = app.body.sash_coord(0)
+                    app.body.sash_place(0, sash_x - 150, sash_y)
+                    root.update()
+                    self.assertLess(app.left_panel.winfo_width(), 390)
+                    app.left_canvas.yview_moveto(1)
+                    root.update_idletasks()
+                    display = app.motion_label.master
+                    azimuth = next(widget for widget in display.winfo_children()
+                                   if str(widget.cget('textvariable')) == str(app.azimuth_text))
+                    self.assertGreaterEqual(azimuth.winfo_width(), azimuth.winfo_reqwidth())
+                    for button in (app.left_button, app.stop_button, app.right_button):
+                        self.assertLess(button.winfo_rooty() + button.winfo_height(),
+                                        app.left_canvas.winfo_rooty())
+                finally:
+                    root.tk.call('tk', 'scaling', initial_scale)
+                    app.close()
 
 
 if __name__=='__main__':unittest.main()

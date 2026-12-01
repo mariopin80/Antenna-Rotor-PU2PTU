@@ -55,17 +55,25 @@ class GeometryTests(unittest.TestCase):
             self.assertAlmostEqual(b,lon,places=7)
 
     def test_north_wrap_beam_total_width(self):
-        station=Station('s',0,0)
-        pts=cone_polygon(station,0,60,200,8,800,600)
-        self.assertEqual(pts[0],(400,300))
-        self.assertLess(pts[1][0],400)
-        self.assertGreater(pts[-1][0],400)
-        for pt in (pts[1],pts[-1]):
-            cx,cy=world_pixel(0,0,8)
-            lat,lon=world_latlon(cx+pt[0]-400,cy+pt[1]-300,8)
-            az,km=bearing_distance(0,0,lat,lon)
-            self.assertAlmostEqual(km,200,places=6)
-            self.assertAlmostEqual(min(az,360-az),30,places=6)
+        center = (400, 300)
+        points = cone_polygon(center, 0, 60, 120)
+        self.assertEqual(points[0], center)
+        self.assertAlmostEqual(points[1][0], 340)
+        self.assertAlmostEqual(points[-1][0], 460)
+        for x, y in points[1:]:
+            self.assertAlmostEqual(math.hypot(x - 400, y - 300), 120)
+
+    def test_route_fits_across_antimeridian(self):
+        arrival = (-23.0, -170.0)
+        route = geodesic_path(-20, 155, *arrival)
+        self.assertAlmostEqual(route[-1][0], arrival[0])
+        self.assertAlmostEqual(route[-1][1], 190)
+        self.assertTrue(all(abs(b[1] - a[1]) < 5 for a, b in zip(route, route[1:])))
+        view = fit_view(route, 850, 650)
+        self.assertGreater(view.zoom, 3)
+        for lat, lon in route:
+            x, y = screen_point(lat, lon, view, view.zoom, 850, 650)
+            self.assertTrue(0 < x < 850 and 0 < y < 650)
 
     def test_dateline_and_center(self):
         s=Station('s',0,179.8)
@@ -91,12 +99,15 @@ class StorageTests(unittest.TestCase):
             store=SettingsStore(f)
             d=store.load()
             self.assertIsNone(d['station'])
-            d.update(station=Station.from_values('PU2PTU',grid='GG66dr'),opening=48.,opacity=.25,target_grid='GG67aa')
+            d.update(station=Station.from_values('PU2PTU',grid='GG66dr'),opening=48.,opacity=.25,
+                     target_grid='GG67aa', view=MapView(-20, 110, 4.5), sidebar_width=413)
             store.save(d)
             new=store.load()
             self.assertEqual(new['station'],d['station'])
             self.assertEqual(new['opening'],48)
             self.assertEqual(new['target_grid'],'GG67aa')
+            self.assertEqual(new['view'], d['view'])
+            self.assertEqual(new['sidebar_width'], 413)
             store.path.write_text('{bad json')
             self.assertIsNone(store.load()['station'])
 
@@ -109,6 +120,24 @@ class StorageTests(unittest.TestCase):
             self.assertIsNone(d['station'])
             self.assertEqual(d['opacity'],.22)
             self.assertEqual(d['opening'],60)
+
+    def test_tile_indicator_reflects_only_visible_tiles(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tiles = TileStore(folder, online=False)
+            try:
+                visible = {(2, 0, 0), (2, 1, 0)}
+                tiles.set_view(visible)
+                tiles.memory[(2, 1, 1)] = Image.new('RGB', (256, 256))
+                self.assertEqual(tiles.view_status(), 'map_base_unavailable')
+                tiles.pending.add((2, 0, 0))
+                self.assertEqual(tiles.view_status(), 'loading_map')
+                tiles.pending.clear()
+                tiles.memory[(2, 0, 0)] = Image.new('RGB', (256, 256))
+                self.assertEqual(tiles.view_status(), 'map_partial')
+                tiles.memory[(2, 1, 0)] = Image.new('RGB', (256, 256))
+                self.assertEqual(tiles.view_status(), '')
+            finally:
+                tiles.close()
 
     def test_tile_cache_without_network(self):
         with tempfile.TemporaryDirectory() as f:

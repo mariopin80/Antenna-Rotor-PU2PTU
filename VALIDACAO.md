@@ -1,3 +1,15 @@
+# Validação — Windows 1.3.1 / Arduino 1.2 — 01/12/2026
+
+- 40 testes Python aprovados em Linux com Tk e porta serial virtual. O teste `WM_GETICON` exige Windows.
+- 25 cenários do firmware aprovados com entradas e saídas simuladas.
+- Interface testada em 980 × 720 com escalas Tk equivalentes a 100%, 125% e 150%. Os testes cobrem destino por clique a mais de 3.000 km, arraste, seleção da estação, prévia de apontamento, cor dos comandos e perda de telemetria.
+- Instalador íntegro na extração NSIS e aprovado em 31 verificações estáticas. Conteúdo conferido contra os fontes, com runtime CPython e Tcl/Tk para Windows x64, duas entradas de inicialização e ícones.
+- A execução do instalador no Windows e o ensaio no rotor físico permanecem pendentes.
+
+Para repetir, execute `python -m unittest discover -s Testes -v` com `ROTOR_TEST_UI=1` e um display ativo. Para os cenários do firmware, execute `python Testes/executar_firmware.py`.
+
+---
+
 # Validação — Windows 1.3.0 / Arduino 1.2 — 20/10/2026
 
 ## Resultado

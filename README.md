@@ -4,15 +4,16 @@
 
 An antenna rotor controller with **Arduino Uno firmware** and a **Windows control and map application**. It reads an analog position sensor, drives a DC motor through a BTS7960/IBT-2 bridge and offers local buttons as well as USB serial control.
 
-**Author:** Mario Pin, PU2PTU · **Windows application:** 1.3.0 · **Arduino firmware:** 1.2
+**Author:** Mario Pin, PU2PTU · **Windows application:** 1.3.1 · **Arduino firmware:** 1.2
 
-![Windows interface in simulation](Interface_1.3.png)
+![Windows 1.3.0 interface in simulation](Interface_1.3.png)
 
 ## Features
 
 - Live azimuth, mechanical position, end-limit indication, manual left/stop/right controls and automatic pointing to an angle.
-- Pointing to a Maidenhead grid locator (2, 4 or 6 characters) using station coordinates and WGS84 geodesics.
-- OpenStreetMap station-centered map, adjustable radius and opacity, and a directional cone showing the configured **total −3 dB beamwidth**. The cone is an orientation graphic, not a radio coverage prediction.
+- Pointing to a Maidenhead grid locator (2, 4 or 6 characters) or a map point using station coordinates and WGS84 geodesics.
+- OpenStreetMap with global zoom, dragging, station and target framing, and an adjustable **total −3 dB beamwidth** orientation cone.
+- Adjustable command panel with always-visible azimuth and manual controls, including a green highlight for the active direction.
 - Six maximum PWM levels, saved in the Arduino EEPROM and adjustable from Windows or the two physical buttons.
 - Smooth acceleration/deceleration, electronic travel limits, sensor/stall/time faults, physical-button priority, local configuration lockout and stop on loss of remote contact.
 - English, Portuguese, Spanish, German and Russian interface; a Windows simulation mode works without the Arduino.
@@ -50,7 +51,7 @@ The TFT's `SDA`/`SCL` labels refer to **SPI**, not Uno I²C pins A4/A5. Uno digi
 | Arduino sketch | Arduino IDE, Arduino Uno AVR core, **Adafruit GFX Library**, **Adafruit ST7735 and ST7789 Library**, and **Adafruit BusIO** dependency. `SPI` and `EEPROM` are supplied by the AVR environment. |
 
 1. Download the current installer from [Releases](https://github.com/mariopin80/Antenna-Rotor-PU2PTU/releases) and install it on Windows, or run `Windows/INSTALAR.bat` followed by `Windows/INICIAR.bat` from a source checkout.
-2. Open [`rotor_1_2.ino`](Arduino/rotor_1_2/rotor_1_2.ino), select **Arduino Uno** and its port, then compile and upload. **Windows 1.3.0 needs firmware 1.2 and serial protocol 2**; installing the desktop app does not flash the Uno.
+2. Open [`rotor_1_2.ino`](Arduino/rotor_1_2/rotor_1_2.ino), select **Arduino Uno** and its port, then compile and upload. **Windows 1.3.1 needs firmware 1.2 and serial protocol 2**; installing the desktop app does not flash the Uno.
 3. Close the Arduino Serial Monitor, connect the Uno by USB, select its COM port in the Windows app and wait for identification and the saved speed level.
 
 To explore the interface without hardware, launch the installed **Rotor PU2PTU - Simulacao** shortcut or run `Windows/SIMULAR.bat`. Map tiles for new areas need internet; USB control and grid calculations do not.
@@ -58,11 +59,11 @@ To explore the interface without hardware, launch the installed **Rotor PU2PTU -
 ## Using the controller
 
 1. Select **English** with the language flags if needed. Open **Configure station** above the map. Enter station name/callsign and WGS84 coordinates (south/west negative), or a Maidenhead grid. Set the **full −3 dB beamwidth**: for example, 60° draws ±30° about the pointing axis.
-2. Set the map radius and the maximum speed. In simulation, practice LEFT/STOP/RIGHT, direct angle pointing and grid lookup before operating a motor.
-3. In live mode, hold **LEFT** or **RIGHT** for manual motion and release to stop; use **STOP** or Esc to cancel. Enter 0–360° and select **POINT**, or enter a destination grid, calculate its azimuth/distance and then point to it.
+2. Drag and zoom to explore the map. In simulation, practice LEFT/STOP/RIGHT and set the maximum speed before operating a motor.
+3. In live mode, hold **LEFT** or **RIGHT** for manual motion and release to stop. Use **STOP** or Esc to cancel. Enter 0–360° and select **POINT**, or preview a grid or map point and explicitly point to it.
 4. From the physical controller, hold LEFT or RIGHT to move. Pressing **both** while moving stops immediately. With the rotor already stopped, hold both for about **2 seconds**, release, select a maximum speed with LEFT/RIGHT and press both to save.
 
-![Station and beam configuration](Configuracao_1.3.png)
+![Station and beam configuration in version 1.3.0](Configuracao_1.3.png)
 
 | Speed level | Maximum PWM / 255 |
 | ---: | ---: |

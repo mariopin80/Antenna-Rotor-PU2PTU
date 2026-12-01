@@ -6,6 +6,7 @@ from geographiclib.geodesic import Geodesic
 
 TILE_SIZE = 256
 MAX_LAT = 85.0
+MAX_ZOOM = 18.0
 
 
 def number(value, minimum, maximum, label):
@@ -86,6 +87,30 @@ def world_latlon(x, y, zoom):
     return math.degrees(math.atan(math.sinh(math.pi*(1-2*y/scale)))), (x/scale*360-180+180)%360-180
 
 
+@dataclass(frozen=True)
+class MapView:
+    lat: float
+    lon: float
+    zoom: float
+
+    def bounded(self, width, height):
+        minimum = max(0.0, math.log2(min(width, height) / TILE_SIZE))
+        zoom = min(MAX_ZOOM, max(minimum, self.zoom))
+        span = TILE_SIZE * 2**zoom
+        x, y = world_pixel(self.lat, self.lon, zoom)
+        margin = min(height / 2, span / 2)
+        if zoom == self.zoom and margin <= y <= span - margin and -180 <= self.lon < 180:
+            return self
+        lat, lon = world_latlon(x, max(margin, min(span - margin, y)), zoom)
+        return MapView(lat, lon, zoom)
+
+    def shifted(self, dx, dy):
+        x, y = world_pixel(self.lat, self.lon, self.zoom)
+        span = TILE_SIZE * 2**self.zoom
+        lat, lon = world_latlon(x + dx, max(0, min(span, y + dy)), self.zoom)
+        return MapView(lat, lon, self.zoom)
+
+
 def screen_point(lat, lon, station, zoom, width, height):
     x, y = world_pixel(lat, lon, zoom)
     cx, cy = world_pixel(station.lat, station.lon, zoom)
@@ -104,15 +129,36 @@ def fit_zoom(station, radius_km, width, height):
         xx = max(xx, abs((x-cx+128)%256-128))
         yy = max(yy, abs(y-cy))
     factor = min(max(width-70, 20)/(2*xx), max(height-70, 20)/(2*yy))
-    return max(1.0, min(18.0, math.log2(factor)))
+    return max(0.0, min(MAX_ZOOM, math.log2(factor)))
 
 
-def cone_polygon(station, azimuth, opening, radius_km, zoom, width, height):
-    """Setor geodésico; opening é a abertura TOTAL entre limites a −3 dB."""
-    points = [(width/2, height/2)]
+def geodesic_path(lat1, lon1, lat2, lon2):
+    """Amostra a rota completa com longitudes contínuas ao cruzar o antimeridiano."""
+    line = Geodesic.WGS84.InverseLine(lat1, lon1, lat2, lon2)
+    count = max(16, math.ceil(line.s13 / 100_000))
+    mask = Geodesic.LATITUDE | Geodesic.LONGITUDE | Geodesic.LONG_UNROLL
+    points = [line.Position(line.s13 * i / count, mask) for i in range(count + 1)]
+    return [(point['lat2'], point['lon2']) for point in points]
+
+
+def fit_view(points, width, height):
+    pixels = [world_pixel(lat, lon, 0) for lat, lon in points]
+    xs, ys = zip(*pixels)
+    left, right = min(xs), max(xs)
+    top, bottom = min(ys), max(ys)
+    lat, lon = world_latlon((left + right) / 2, (top + bottom) / 2, 0)
+    factor = min(max(20, width - 72) / max(1e-6, right - left),
+                 max(20, height - 72) / max(1e-6, bottom - top))
+    return MapView(lat, lon, math.log2(factor)).bounded(width, height)
+
+
+def bearing_tip(center, azimuth, length):
+    angle = math.radians(azimuth)
+    return center[0] + length * math.sin(angle), center[1] - length * math.cos(angle)
+
+
+def cone_polygon(center, azimuth, opening, length):
+    """Setor de orientação de comprimento visual fixo e abertura total a −3 dB."""
     count = max(12, int(math.ceil(opening/2)))
-    for i in range(count+1):
-        az = azimuth-opening/2 + opening*i/count
-        lat, lon = destination(station.lat, station.lon, az, radius_km)
-        points.append(screen_point(lat, lon, station, zoom, width, height))
-    return points
+    angles = (azimuth - opening / 2 + opening * i / count for i in range(count + 1))
+    return [center, *(bearing_tip(center, angle, length) for angle in angles)]

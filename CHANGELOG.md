@@ -2,6 +2,15 @@
 
 As versões do aplicativo Windows e do firmware são independentes.
 
+## Windows 1.3.1 / firmware 1.2 — 01/12/2026
+
+- Ajuste da largura da lateral, azimute e comandos manuais fixos e realce verde de ESQ/DIR em uso.
+- Seleção de coordenadas da estação pelo mapa e validação do método escolhido.
+- Arraste, visão global, seleção de destino e enquadramento da estação e do alvo.
+- Zoom independente da direção e da abertura do feixe, geodésica completa e estado de carregamento do mapa.
+- Prévia de destino sincronizada com o apontamento e campo de ângulo independente.
+- Estado desconhecido na perda de telemetria e nova consulta com prazo para confirmação inicial da velocidade.
+
 ## Windows 1.3.0 / firmware 1.2 — 20/10/2026
 
 - Coluna de comandos reduzida de 390 para 234 px, com rolagem quando necessário.

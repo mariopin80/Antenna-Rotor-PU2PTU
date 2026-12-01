@@ -132,7 +132,7 @@ def main() -> None:
                   WINDOWS / "assets/rotor_icon.ico")
     subprocess.run([shutil.which("makensis"), "build/installer.nsi"],
                    cwd=stage, env=env, check=True)
-    installer_name = "Rotor_PU2PTU_1.3.0_Setup_x64.exe"
+    installer_name = "Rotor_PU2PTU_1.3.1_Setup_x64.exe"
     dest = WINDOWS.parent.parent / installer_name
     shutil.copy2(stage / "build" / installer_name, dest)
     manifest = {

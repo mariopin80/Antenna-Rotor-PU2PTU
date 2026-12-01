@@ -9,20 +9,18 @@ import math
 import os
 from pathlib import Path
 import queue
-import re
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk, messagebox
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import webbrowser
 from rotor_i18n import Translator, LANGUAGES
 
 from PIL import Image, ImageDraw, ImageTk
-from rotor_geo import (Station, number, locator_center, canonical_locator,
-                       bearing_distance, destination, world_pixel, world_latlon,
-                       screen_point, fit_zoom, cone_polygon)
+from rotor_geo import (MAX_LAT, MAX_ZOOM, TILE_SIZE, MapView, Station, bearing_distance,
+                       bearing_tip, canonical_locator, cone_polygon, fit_view, fit_zoom,
+                       geodesic_path, locator_center, number, world_latlon, world_pixel)
 
 BG = '#111820'
 PANEL = '#1c2834'
@@ -31,6 +29,7 @@ MUTED = '#9dafc0'
 TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 USER_AGENT = 'RotorPU2PTU/1.3 (Desktop antenna pointing map)'
 CACHE_SECONDS = 7*24*60*60
+SIDEBAR_WIDTH = 390
 
 
 def data_directory():
@@ -44,8 +43,9 @@ class SettingsStore:
         self.path = self.folder/'mapa.json'
 
     def load(self):
-        default = {'station': None, 'radius': 200.0, 'opening': 60.0,
-                   'opacity': .22, 'target_grid': '', 'language': 'pt'}
+        default = {'station': None, 'radius': 200.0, 'opening': 60.0, 'opacity': .22,
+                   'view': None, 'sidebar_width': SIDEBAR_WIDTH, 'target_grid': '',
+                   'target_point': None, 'language': 'pt'}
         try:
             d = json.loads(self.path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
@@ -60,18 +60,35 @@ class SettingsStore:
                 default['station'] = Station.from_values(v.get('name',''),v.get('lat'),v.get('lon'),v.get('grid',''))
         except (TypeError, ValueError):
             pass
-        for key, low, high in [('radius',1,3000), ('opening',1,360), ('opacity',.05,.6)]:
+        for key, low, high in [('radius',1,3000), ('opening',1,360), ('opacity',.05,.6),
+                               ('sidebar_width',1,4000)]:
             try: default[key] = number(d.get(key,default[key]),low,high,key)
             except ValueError: pass
         try:
             if d.get('target_grid'): default['target_grid'] = canonical_locator(d['target_grid'])
         except ValueError:
             pass
+        view = d.get('view')
+        if isinstance(view, dict):
+            try:
+                default['view'] = MapView(number(view.get('lat'), -90, 90, 'Latitude'),
+                                          number(view.get('lon'), -180, 180, 'Longitude'),
+                                          number(view.get('zoom'), 0, MAX_ZOOM, 'Zoom'))
+            except ValueError:
+                pass
+        point = d.get('target_point')
+        if isinstance(point, list) and len(point) == 2 and not default['target_grid']:
+            try:
+                default['target_point'] = (number(point[0], -90, 90, 'Latitude'),
+                                           number(point[1], -180, 180, 'Longitude'))
+            except ValueError:
+                pass
         return default
 
     def save(self, d):
         values = dict(d)
         values['station'] = asdict(values['station']) if values.get('station') else None
+        values['view'] = asdict(values['view']) if values.get('view') else None
         self.folder.mkdir(parents=True, exist_ok=True)
         temp = self.path.with_suffix('.tmp')
         temp.write_text(json.dumps(values,ensure_ascii=False,indent=2),encoding='utf-8')
@@ -97,7 +114,6 @@ class TileStore:
         self.results = queue.Queue()
         self.quit = threading.Event()
         self.version = 0
-        self.problem = ''
         self.threads = []
         for _ in range(2):
             thread = threading.Thread(target=self._worker,daemon=True)
@@ -106,6 +122,16 @@ class TileStore:
 
     def set_view(self, keys):
         with self.lock: self.view = set(keys)
+
+    def view_status(self):
+        with self.lock:
+            missing = self.view.difference(self.memory)
+            loading = bool(missing.intersection(self.pending))
+        if not missing:
+            return ''
+        if loading:
+            return 'loading_map'
+        return 'map_partial' if len(missing) < len(self.view) else 'map_base_unavailable'
 
     def path(self, key):
         z,x,y = key
@@ -126,16 +152,18 @@ class TileStore:
         for _ in range(64):
             try:key,img,error = self.results.get_nowait()
             except queue.Empty:break
-            with self.lock:self.pending.discard(key)
+            with self.lock:
+                self.pending.discard(key)
+                visible = key in self.view
             if img is not None:
                 self.memory[key] = img
                 self.memory.move_to_end(key)
                 while len(self.memory) > 192:self.memory.popitem(last=False)
-                self.version += 1
-                if not error:self.problem = ''
             if error:
-                self.problem = error
                 self.failed[key] = time.monotonic()
+            else:
+                self.failed.pop(key, None)
+            if visible:
                 self.version += 1
 
     def _worker(self):
@@ -204,11 +232,12 @@ class TileStore:
 
 
 class StationPanel(tk.Frame):
-    """Configuracao na janela principal; nenhum Toplevel ou grab modal."""
-    def __init__(self, parent, font, translator, apply, cancel):
-        super().__init__(parent, bg=BG, padx=24, pady=16)
-        self.t, self.font = translator, font
-        self.apply_callback, self.cancel_callback = apply, cancel
+    """Editor da estação dentro da janela principal."""
+
+    def __init__(self, parent, font, translator, apply, cancel, pick):
+        super().__init__(parent, bg=BG, padx=16, pady=12)
+        self.t = translator
+        self.apply_callback = apply
         self.localized = []
         self.name = tk.StringVar()
         self.mode = tk.StringVar(value='coords')
@@ -216,45 +245,79 @@ class StationPanel(tk.Frame):
         self.grid_value, self.opening_value = tk.StringVar(), tk.StringVar()
         self.error_text = tk.StringVar()
         self.last_error = None
+
         box = tk.Frame(self, bg=BG)
         box.pack(fill='both', expand=True)
-        box.columnconfigure(0, weight=1)
-        box.columnconfigure(1, weight=1)
+        box.columnconfigure((0, 1), weight=1, uniform='coordinates')
+        wrapped = []
+
         def label(key, row, *, color=MUTED, size=11, column=0, span=2):
-            w=tk.Label(box,text=self.t(key),bg=BG,fg=color,font=(font,size),
-                       anchor='w',justify='left',wraplength=650)
-            w.grid(row=row,column=column,columnspan=span,sticky='ew',pady=(7,3))
-            self.localized.append((w,key));return w
-        def entry(var,row,column=0,span=2):
-            w=tk.Entry(box,textvariable=var,bg=PANEL,fg=FG,insertbackground=FG,
-                       relief='flat',font=(font,12),width=20)
-            w.grid(row=row,column=column,columnspan=span,sticky='ew',ipady=6,padx=(0,10))
-            w.bind('<Return>',lambda e:self.commit())
-            return w
-        label('station_title',0,color=FG,size=18)
-        label('station_name',1);self.name_entry=entry(self.name,2)
-        for row,mode,key in ((3,'coords','coords_mode'),(4,'grid','grid_mode')):
-            w=tk.Radiobutton(box,text=self.t(key),variable=self.mode,value=mode,
-                    command=self.update_mode,bg=BG,fg=FG,selectcolor=PANEL,
-                    activebackground=BG,activeforeground=FG,font=(font,11),anchor='w')
-            w.grid(row=row,column=0,columnspan=2,sticky='w',pady=(8,2))
-            self.localized.append((w,key))
-        label('latitude',5,column=0,span=1);label('longitude',5,column=1,span=1)
-        self.lat_entry=entry(self.lat,6,column=0,span=1)
-        self.lon_entry=entry(self.lon,6,column=1,span=1)
-        label('station_grid',7);self.grid_entry=entry(self.grid_value,8)
-        self.grid_entry.configure(validate='key',validatecommand=(self.register(lambda v:len(v)<=6),'%P'))
-        label('latitude_hint',9,size=10)
-        label('beam_label',10,color=FG);self.opening_entry=entry(self.opening_value,11,column=0,span=1)
-        label('beam_hint',12,size=10)
-        tk.Label(box,textvariable=self.error_text,bg=BG,fg='#ff757d',font=(font,10),
-                 anchor='w',justify='left',wraplength=650).grid(row=13,column=0,columnspan=2,sticky='ew',pady=(8,0))
-        buttons=tk.Frame(box,bg=BG);buttons.grid(row=14,column=0,columnspan=2,sticky='ew',pady=(12,0))
-        for key,callback,side in [('cancel',cancel,'left'),('apply_station',self.commit,'right')]:
-            w=tk.Button(buttons,text=self.t(key),command=callback,bg=PANEL if side=='left' else '#23617a',
-                        fg=FG,activebackground='#344c61',activeforeground=FG,
-                        bd=0,padx=12,pady=8,font=(font,11))
-            w.pack(side=side);self.localized.append((w,key))
+            widget = tk.Label(box, text=self.t(key), bg=BG, fg=color,
+                              font=(font, size), anchor='w', justify='left')
+            widget.grid(row=row, column=column, columnspan=span, sticky='ew', pady=(6, 3))
+            self.localized.append((widget, key))
+            wrapped.append((widget, span))
+            return widget
+
+        def entry(var, row, column=0, span=2):
+            widget = tk.Entry(box, textvariable=var, bg=PANEL, fg=FG, insertbackground=FG,
+                              relief='flat', font=(font, 12), width=10)
+            widget.grid(row=row, column=column, columnspan=span, sticky='ew', ipady=5)
+            widget.bind('<Return>', lambda event: self.commit())
+            return widget
+
+        label('station_title', 0, color=FG, size=16)
+        label('station_name', 1)
+        self.name_entry = entry(self.name, 2)
+        for row, mode, key in ((3, 'coords', 'coords_mode'), (4, 'grid', 'grid_mode')):
+            widget = tk.Radiobutton(box, text=self.t(key), variable=self.mode, value=mode,
+                                    command=self.update_mode, bg=BG, fg=FG, selectcolor=PANEL,
+                                    activebackground=BG, activeforeground=FG, font=(font, 11),
+                                    anchor='w', justify='left')
+            widget.grid(row=row, column=0, columnspan=2, sticky='ew', pady=(4, 0))
+            self.localized.append((widget, key))
+            wrapped.append((widget, 2))
+        lat_label = label('latitude', 5, column=0, span=1)
+        lon_label = label('longitude', 5, column=1, span=1)
+        self.lat_entry = entry(self.lat, 6, column=0, span=1)
+        self.lat_entry.grid_configure(padx=(0, 8))
+        self.lon_entry = entry(self.lon, 6, column=1, span=1)
+        self.pick_button = tk.Button(box, text=self.t('select_on_map'), command=pick,
+                                     bg=PANEL, fg=FG, activebackground='#344c61',
+                                     activeforeground=FG, bd=0, padx=9, pady=6,
+                                     font=(font, 10))
+        self.pick_button.grid(row=7, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        self.localized.append((self.pick_button, 'select_on_map'))
+        grid_label = label('station_grid', 8)
+        self.grid_entry = entry(self.grid_value, 9)
+        self.grid_entry.configure(validate='key',
+                                  validatecommand=(self.register(lambda v: len(v) <= 6), '%P'))
+        self.coordinate_widgets = (lat_label, lon_label, self.lat_entry,
+                                   self.lon_entry, self.pick_button, label('latitude_hint', 10, size=10))
+        self.grid_widgets = (grid_label, self.grid_entry)
+        label('beam_label', 11, color=FG)
+        self.opening_entry = entry(self.opening_value, 12, column=0, span=1)
+        label('beam_hint', 13, size=10)
+        error = tk.Label(box, textvariable=self.error_text, bg=BG, fg='#ff757d',
+                         font=(font, 10), anchor='w', justify='left')
+        error.grid(row=14, column=0, columnspan=2, sticky='ew', pady=(6, 0))
+        wrapped.append((error, 2))
+        buttons = tk.Frame(box, bg=BG)
+        buttons.grid(row=15, column=0, columnspan=2, sticky='e', pady=(9, 0))
+        for key, callback, color in (('cancel', cancel, PANEL), ('apply_station', self.commit, '#23617a')):
+            widget = tk.Button(buttons, text=self.t(key), command=callback, bg=color,
+                               fg=FG, activebackground='#344c61', activeforeground=FG,
+                               bd=0, padx=9, pady=7, font=(font, 10))
+            widget.pack(side='left', padx=(6, 0))
+            wrapped.append((widget, 1))
+            self.localized.append((widget, key))
+
+        def resize(event):
+            for widget, span in wrapped:
+                widget.configure(wraplength=max(80, event.width * span // 2 - 16))
+
+        box.bind('<Configure>', resize)
+        self.update_mode()
 
     def load(self, station, opening):
         self.name.set(station.name if station else 'PU2PTU')
@@ -263,275 +326,486 @@ class StationPanel(tk.Frame):
         self.lon.set(f'{station.lon:.6f}' if station else '')
         self.grid_value.set(station.grid if station else '')
         self.opening_value.set(f'{opening:g}')
-        self.error_text.set('');self.last_error=None
         self.update_mode()
 
     def refresh_language(self):
-        for widget,key in self.localized:widget.configure(text=self.t(key))
-        if self.last_error:self.error_text.set(self.t.error(self.last_error))
+        for widget, key in self.localized:
+            widget.configure(text=self.t(key))
+        if self.last_error:
+            self.error_text.set(self.t.error(self.last_error))
 
     def update_mode(self):
-        coords=self.mode.get()=='coords'
-        self.lat_entry.configure(state='normal' if coords else 'disabled')
-        self.lon_entry.configure(state='normal' if coords else 'disabled')
-        self.grid_entry.configure(state='disabled' if coords else 'normal')
+        coords = self.mode.get() == 'coords'
+        for widget in self.coordinate_widgets:
+            (widget.grid if coords else widget.grid_remove)()
+        for widget in self.grid_widgets:
+            (widget.grid_remove if coords else widget.grid)()
+        self.last_error = None
+        self.error_text.set('')
+
+    def set_coordinates(self, lat, lon):
+        self.lat.set(f'{lat:.6f}')
+        self.lon.set(f'{lon:.6f}')
+        self.mode.set('coords')
+        self.update_mode()
 
     def commit(self):
         try:
-            station=Station.from_values(self.name.get(),self.lat.get(),self.lon.get(),
-                         self.grid_value.get() if self.mode.get()=='grid' else '')
-            opening=number(self.opening_value.get(),1,360,'Abertura do feixe')
+            if self.mode.get() == 'grid':
+                station = Station.from_values(self.name.get(), grid=canonical_locator(self.grid_value.get()))
+            else:
+                station = Station.from_values(self.name.get(), self.lat.get(), self.lon.get())
+            opening = number(self.opening_value.get(), 1, 360, 'Abertura do feixe')
         except ValueError as exc:
-            self.last_error=str(exc);self.error_text.set(self.t.error(exc));return False
-        self.last_error=None;self.error_text.set('')
-        self.apply_callback(station,opening)
+            self.last_error = str(exc)
+            self.error_text.set(self.t.error(self.last_error))
+            return False
+        self.apply_callback(station, opening)
         return True
 
 
 class MapPanel(tk.Frame):
-    def __init__(self, parent, font, settings, on_change, on_edit_station, *, tile_store=None, translator=None):
-        super().__init__(parent,bg=BG,padx=12,pady=14)
+    BEAM_LENGTH = 120
+
+    def __init__(self, parent, font, settings, on_change, on_edit_station, on_select_target,
+                 *, tile_store=None, translator=None):
+        super().__init__(parent, bg=BG, padx=12, pady=12)
         self.font, self.t = font, translator or Translator()
-        self.localized=[]
         self.on_change = on_change
+        self.on_edit_station, self.on_select_target = on_edit_station, on_select_target
         self.station = settings['station']
-        self.opening = settings['opening']
-        self.opacity = settings['opacity']
-        self.radius = settings['radius']
+        self.initial_radius = settings['radius']
+        self.opening, self.opacity = settings['opening'], settings['opacity']
+        self.view = settings['view']
         self.target = self.azimuth = None
-        self.zoom = 6.0
+        self.route = ()
+        self.picker = None
+        self.saved_view = None
+        self.drag_origin = None
+        self.dragged = False
         self.tiles = tile_store if tile_store is not None else TileStore()
         self.photo = self.base = self.base_key = self.last_draw = None
+        self.map_status = ''
         self.last_retry = time.monotonic()
         self.closed = False
         self.dirty = True
-        self.timer = None
-        self.radius_var = tk.StringVar(value=f'{self.radius:g}')
-        self.opening_var = tk.StringVar(value=f'{self.opening:g}')
         self.station_text = tk.StringVar()
-        self.state_text = tk.StringVar(value=self.t('map_wait'))
-        self.target_text = tk.StringVar(value='')
-        self.opacity_var = tk.DoubleVar(value=self.opacity*100)
+        self.state_text = tk.StringVar()
+        self.target_text = tk.StringVar()
+        self.opacity_var = tk.DoubleVar(value=self.opacity * 100)
         self.opacity_text = tk.StringVar()
-        self.columnconfigure(0,weight=1);self.rowconfigure(3,weight=1)
-        def label(parent,key,**kw):
-            widget=tk.Label(parent,text=self.t(key),bg=BG,fg=MUTED,font=(font,10),**kw)
-            self.localized.append((widget,key));return widget
-        def button(parent,key,callback):
-            widget=tk.Button(parent,text=self.t(key),command=callback,bg=PANEL,fg=FG,
-                  activebackground='#344c61',activeforeground=FG,font=(font,10),bd=0,padx=10,pady=7)
-            self.localized.append((widget,key));return widget
-        head=tk.Frame(self,bg=BG);head.grid(row=0,column=0,sticky='ew')
-        title=label(head,'map_title');title.configure(fg=FG,font=(font,15,'bold'));title.pack(side='left')
-        self.station_button=button(head,'station_settings',on_edit_station);self.station_button.pack(side='right')
-        tk.Label(self,textvariable=self.station_text,bg=BG,fg=MUTED,font=(font,10),anchor='w').grid(row=1,column=0,sticky='ew',pady=(5,10))
-        controls=tk.Frame(self,bg=BG);controls.grid(row=2,column=0,sticky='ew',pady=(0,8))
-        label(controls,'radius').pack(side='left',padx=(0,6))
-        self.radius_combo=ttk.Combobox(controls,textvariable=self.radius_var,width=7,
-                        values=('10','25','50','100','200','400','800','1600'))
-        self.radius_combo.pack(side='left',padx=(0,8))
-        self.radius_combo.bind('<<ComboboxSelected>>',lambda e:self.apply_scale())
-        self.radius_combo.bind('<Return>',lambda e:self.apply_scale())
-        button(controls,'apply',self.apply_scale).pack(side='left')
-        for text,factor in (('+',.5),('−',2)):
-            tk.Button(controls,text=text,command=lambda f=factor:self.zoom_by(f),bg=PANEL,fg=FG,
-                font=(font,11,'bold'),bd=0,padx=8,pady=4).pack(side='right',padx=(4,0))
-        self.canvas=tk.Canvas(self,bg='#edf1ef',width=640,height=430,bd=0,highlightthickness=0)
-        self.canvas.grid(row=3,column=0,sticky='nsew')
-        self.image_id=self.canvas.create_image(0,0,anchor='nw')
-        self.canvas.bind('<Configure>',lambda e:self.invalidate(True))
-        self.canvas.bind('<MouseWheel>',lambda e:self.zoom_by(.5 if e.delta>0 else 2))
-        self.canvas.bind('<Button-4>',lambda e:self.zoom_by(.5))
-        self.canvas.bind('<Button-5>',lambda e:self.zoom_by(2))
-        footer=tk.Frame(self,bg=BG);footer.grid(row=4,column=0,sticky='ew',pady=(7,0))
-        tk.Label(footer,textvariable=self.opacity_text,bg=BG,fg=MUTED,font=(font,9)).pack(side='left')
-        self.opacity_scale=tk.Scale(footer,from_=5,to=60,orient='horizontal',variable=self.opacity_var,
-                 command=self.change_opacity,showvalue=False,length=135,bg=BG,fg=FG,
-                 highlightthickness=0,troughcolor=PANEL,bd=0)
-        self.opacity_scale.pack(side='left',padx=(5,12))
-        attribution=tk.Label(footer,text='© OpenStreetMap contributors',bg=BG,fg='#8ccde9',font=(font,9),cursor='hand2')
+
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(3, weight=1)
+
+        def button(parent, text, callback):
+            return tk.Button(parent, text=text, command=callback, bg=PANEL, fg=FG,
+                             activebackground='#344c61', activeforeground=FG,
+                             disabledforeground='#72808c', font=(font, 10), bd=0,
+                             padx=8, pady=6, cursor='hand2')
+
+        head = tk.Frame(self, bg=BG)
+        head.grid(row=0, column=0, sticky='ew')
+        head.columnconfigure(0, weight=1)
+        self.title_label = tk.Label(head, bg=BG, fg=FG, font=(font, 15, 'bold'),
+                                    anchor='w', justify='left')
+        self.title_label.grid(row=0, column=0, sticky='ew', padx=(0, 6))
+        self.station_button = button(head, '', self.station_action)
+        self.station_button.grid(row=0, column=1, sticky='e')
+        station_label = tk.Label(self, textvariable=self.station_text, bg=BG, fg=MUTED,
+                                 font=(font, 10), anchor='w', justify='left')
+        station_label.grid(row=1, column=0, sticky='ew', pady=(4, 7))
+        controls = tk.Frame(self, bg=BG)
+        controls.grid(row=2, column=0, sticky='ew', pady=(0, 7))
+        controls.columnconfigure((0, 1), weight=1, uniform='map-navigation')
+        self.center_button = button(controls, '', self.center_station)
+        self.center_button.grid(row=0, column=0, sticky='ew', padx=(0, 4))
+        self.fit_button = button(controls, '', self.fit_target)
+        self.fit_button.grid(row=0, column=1, sticky='ew', padx=(0, 4))
+        zoom_out = button(controls, '−', lambda: self.zoom_by(-1))
+        zoom_out.grid(row=0, column=2, padx=(2, 4))
+        zoom_in = button(controls, '+', lambda: self.zoom_by(1))
+        zoom_in.grid(row=0, column=3)
+
+        self.canvas = tk.Canvas(self, bg='#edf1ef', width=520, height=400, bd=0,
+                                highlightthickness=1, highlightbackground=BG,
+                                highlightcolor='#5ed4ee', takefocus=True, cursor='hand2')
+        self.canvas.grid(row=3, column=0, sticky='nsew')
+        self.image_id = self.canvas.create_image(0, 0, anchor='nw')
+        self.canvas.bind('<Configure>', lambda event: self.invalidate(True))
+        self.canvas.bind('<MouseWheel>', self.wheel)
+        self.canvas.bind('<Button-4>', lambda event: self.zoom_by(1, (event.x, event.y)))
+        self.canvas.bind('<Button-5>', lambda event: self.zoom_by(-1, (event.x, event.y)))
+        self.canvas.bind('<ButtonPress-1>', self.press)
+        self.canvas.bind('<B1-Motion>', self.drag)
+        self.canvas.bind('<ButtonRelease-1>', self.release)
+        for key, dx, dy in (('Left', -64, 0), ('Right', 64, 0), ('Up', 0, -64), ('Down', 0, 64)):
+            self.canvas.bind(f'<KeyPress-{key}>', lambda event, x=dx, y=dy: self.pan(x, y))
+
+        footer = tk.Frame(self, bg=BG)
+        footer.grid(row=4, column=0, sticky='ew', pady=(5, 0))
+        tk.Label(footer, textvariable=self.opacity_text, bg=BG, fg=MUTED,
+                 font=(font, 9)).pack(side='left')
+        self.opacity_scale = tk.Scale(footer, from_=5, to=60, orient='horizontal',
+                                      variable=self.opacity_var, command=self.change_opacity,
+                                      showvalue=False, length=92, bg=BG, fg=FG,
+                                      highlightthickness=0, troughcolor=PANEL, bd=0)
+        self.opacity_scale.pack(side='left', padx=(4, 6))
+        attribution = tk.Label(footer, text='© OpenStreetMap contributors', bg=BG,
+                               fg='#8ccde9', font=(font, 9), cursor='hand2', wraplength=180)
         attribution.pack(side='right')
-        attribution.bind('<Button-1>',lambda e:webbrowser.open('https://www.openstreetmap.org/copyright'))
-        tk.Label(self,textvariable=self.state_text,bg=BG,fg=MUTED,font=(font,9),anchor='w').grid(row=5,column=0,sticky='ew',pady=(3,0))
-        tk.Label(self,textvariable=self.target_text,bg=BG,fg='#ffd375',font=(font,9),anchor='w').grid(row=6,column=0,sticky='ew',pady=(3,0))
+        attribution.bind('<Button-1>', lambda event: webbrowser.open('https://www.openstreetmap.org/copyright'))
+        labels = (station_label,)
+        for row, variable, color in ((5, self.state_text, MUTED), (6, self.target_text, '#ffd375')):
+            label = tk.Label(self, textvariable=variable, bg=BG, fg=color, font=(font, 9),
+                             anchor='w', justify='left')
+            label.grid(row=row, column=0, sticky='ew', pady=(2, 0))
+            labels += (label,)
+
+        def resize(event):
+            width = max(200, event.width - 24)
+            self.title_label.configure(wraplength=max(70, width - self.station_button.winfo_reqwidth() - 8))
+            for widget in (self.center_button, self.fit_button):
+                widget.configure(wraplength=max(72, (width - 100) // 2 - 14))
+            for widget in labels:
+                widget.configure(wraplength=width)
+
+        self.bind('<Configure>', resize)
         self.refresh_language()
-        self.timer=self.after(100,self.poll)
+        self.timer = self.after(100, self.poll)
 
     def refresh_language(self):
-        for widget,key in self.localized:widget.configure(text=self.t(key))
-        self.opacity_text.set(self.t('opacity',value=self.opacity*100))
+        self.title_label.configure(text=self.t('station_pick_title' if self.picker else 'map_title'))
+        self.station_button.configure(text=self.t('back_config' if self.picker else 'station_settings'))
+        self.center_button.configure(text=self.t('center_station'))
+        self.fit_button.configure(text=self.t('fit_target'))
+        self.opacity_text.set(self.t('opacity', value=self.opacity * 100))
         self.refresh_station_label()
         self.invalidate()
 
-    def set_opening(self, opening):
-        self.opening=number(opening,1,360,'Abertura do feixe')
-        self.opening_var.set(f'{self.opening:g}')
-        self.invalidate();self.on_change()
-
     def refresh_station_label(self):
-        s = self.station
-        self.station_text.set(f'{s.name} · {s.lat:.5f}, {s.lon:.5f}' + (f' · {s.grid}' if s.grid else '')
-                              if s else self.t('station_prompt'))
+        station = self.station
+        if self.picker:
+            text = self.t('station_pick_hint')
+        elif station:
+            text = f'{station.name} · {station.lat:.5f}, {station.lon:.5f}'
+            if station.grid:
+                text += f' · {station.grid}'
+        else:
+            text = self.t('station_prompt')
+        self.station_text.set(text)
+        self.center_button.configure(state='normal' if station else 'disabled')
+        self.fit_button.configure(state='normal' if self.target and not self.picker else 'disabled')
 
     def values(self):
-        return {'station':self.station,'radius':self.radius,'opening':self.opening,'opacity':self.opacity}
+        return {'station': self.station, 'radius': self.initial_radius, 'opening': self.opening,
+                'opacity': self.opacity, 'view': self.saved_view if self.picker else self.view}
+
+    def set_opening(self, opening):
+        self.opening = number(opening, 1, 360, 'Abertura do feixe')
+        self.invalidate()
+        self.on_change()
 
     def set_station(self, station):
+        previous = self.station
         self.station = station
-        self.target = None
+        self.set_target()
+        if station and (previous is None or (previous.lat, previous.lon) != (station.lat, station.lon)):
+            width, height = self.size()
+            zoom = (self.view.zoom if previous and self.view else
+                    fit_zoom(station, self.initial_radius, width, height))
+            self.view = MapView(station.lat, station.lon, zoom)
         self.refresh_station_label()
         self.invalidate(True)
         self.on_change()
 
-    def apply_scale(self):
-        try:
-            radius = number(self.radius_var.get(),1,3000,'Raio')
-            opening = self.opening
-        except ValueError as exc:
-            messagebox.showerror(self.t('map_title'),self.t.error(exc),parent=self);return
-        self.radius,self.opening = radius,opening
-        self.radius_var.set(f'{radius:g}');self.opening_var.set(f'{opening:g}')
-        self.invalidate(True)
-        self.on_change()
+    def station_action(self):
+        if self.picker:
+            self.picker[1]()
+        else:
+            self.on_edit_station()
 
-    def zoom_by(self, factor):
-        self.radius = max(1,min(3000,self.radius*factor))
-        self.radius_var.set(f'{self.radius:g}')
+    def start_picker(self, select, cancel, point):
+        self.saved_view = self.view
+        self.picker = select, cancel
+        if point:
+            self.view = MapView(*point, self.current_view().zoom)
+        self.canvas.configure(cursor='crosshair')
+        self.refresh_language()
         self.invalidate(True)
-        self.on_change()
+        self.canvas.focus_set()
+
+    def finish_picker(self):
+        self.view = self.saved_view
+        self.saved_view = self.picker = None
+        self.canvas.configure(cursor='hand2')
+        self.refresh_language()
+        self.invalidate(True)
+
+    def size(self):
+        return max(200, self.canvas.winfo_width()), max(200, self.canvas.winfo_height())
+
+    def current_view(self):
+        width, height = self.size()
+        if self.view is None:
+            if self.station:
+                zoom = fit_zoom(self.station, self.initial_radius, width, height)
+                self.view = MapView(self.station.lat, self.station.lon, zoom)
+            else:
+                self.view = MapView(0, 0, 0)
+        self.view = self.view.bounded(width, height)
+        return self.view
+
+    def set_view(self, view):
+        view = view.bounded(*self.size())
+        if view != self.view:
+            self.view = view
+            self.invalidate(True)
+            if not self.picker:
+                self.on_change()
+
+    def center_station(self):
+        if self.station:
+            self.set_view(MapView(self.station.lat, self.station.lon, self.current_view().zoom))
+
+    def fit_target(self):
+        if self.route:
+            self.set_view(fit_view(self.route, *self.size()))
+
+    def zoom_by(self, change, anchor=None):
+        current = self.current_view()
+        width, height = self.size()
+        zoomed = MapView(current.lat, current.lon, current.zoom + change).bounded(width, height)
+        if anchor and zoomed.zoom != current.zoom:
+            factor = 2**(zoomed.zoom - current.zoom) - 1
+            zoomed = MapView(current.lat, current.lon, zoomed.zoom)
+            zoomed = zoomed.shifted(factor * (anchor[0] - width / 2),
+                                    factor * (anchor[1] - height / 2))
+        self.set_view(zoomed)
         return 'break'
 
+    def wheel(self, event):
+        if event.delta:
+            return self.zoom_by(1 if event.delta > 0 else -1, (event.x, event.y))
+        return 'break'
+
+    def pan(self, dx, dy):
+        self.set_view(self.current_view().shifted(dx, dy))
+        return 'break'
+
+    def press(self, event):
+        self.canvas.focus_set()
+        self.drag_origin = event.x, event.y
+        self.dragged = False
+
+    def drag(self, event):
+        if self.drag_origin is None:
+            return
+        dx, dy = event.x - self.drag_origin[0], event.y - self.drag_origin[1]
+        if not self.dragged and math.hypot(dx, dy) < 4:
+            return
+        self.dragged = True
+        self.drag_origin = event.x, event.y
+        self.canvas.configure(cursor='fleur')
+        self.pan(-dx, -dy)
+
+    def release(self, event):
+        origin, self.drag_origin = self.drag_origin, None
+        self.canvas.configure(cursor='crosshair' if self.picker else 'hand2')
+        if origin is None or self.dragged or math.hypot(event.x - origin[0], event.y - origin[1]) >= 4:
+            return
+        width, height = self.size()
+        if not (0 <= event.x < width and 0 <= event.y < height):
+            return
+        view = self.current_view()
+        left, top = self.view_origin(view, width, height)
+        y = top + event.y
+        if 0 <= y <= TILE_SIZE * 2**view.zoom:
+            lat, lon = world_latlon(left + event.x, y, view.zoom)
+            if self.picker:
+                self.picker[0](max(-MAX_LAT, min(MAX_LAT, lat)), lon)
+            elif self.station:
+                self.on_select_target(lat, lon)
+
     def change_opacity(self, value):
-        try:opacity = float(value)/100
-        except ValueError:return
-        self.opacity = max(.05,min(.6,opacity))
-        self.opacity_text.set(self.t('opacity',value=self.opacity*100))
+        self.opacity = max(.05, min(.6, float(value) / 100))
+        self.opacity_text.set(self.t('opacity', value=self.opacity * 100))
         self.invalidate()
         self.on_change()
 
     def set_heading(self, value):
-        value = None if value is None else value%360
+        value = None if value is None else value % 360
         if value != self.azimuth:
             self.azimuth = value
             self.invalidate()
 
-    def set_target(self, grid=None):
-        self.target = None
-        if grid and self.station:
-            lat,lon = locator_center(grid)
-            bearing,km = bearing_distance(self.station.lat,self.station.lon,lat,lon)
-            self.target = (canonical_locator(grid),lat,lon,bearing,km)
-        self.invalidate()
+    def set_target(self, grid=None, *, point=None):
+        self.target, self.route = None, ()
+        try:
+            if self.station and (grid or point is not None):
+                lat, lon = locator_center(grid) if grid else point
+                station = self.station
+                bearing, km = bearing_distance(station.lat, station.lon, lat, lon)
+                self.route = geodesic_path(station.lat, station.lon, lat, lon)
+                self.target = (canonical_locator(grid) if grid else '', lat, lon, bearing, km)
+        finally:
+            self.refresh_station_label()
+            self.invalidate()
         return self.target
 
     def invalidate(self, base=False):
         self.dirty = True
-        if base:self.base_key = None
+        if base:
+            self.base_key = None
 
     def poll(self):
-        if self.closed:return
+        if self.closed:
+            return
         self.tiles.poll()
-        if getattr(self, 'missing', 0) and time.monotonic()-self.last_retry > 30:
+        if self.map_status and time.monotonic() - self.last_retry > 30:
             self.last_retry = time.monotonic()
             self.invalidate(True)
-        if self.tiles.version != self.last_draw:self.dirty = True
-        if self.dirty:
+        if self.tiles.version != self.last_draw:
+            self.dirty = True
+        if self.dirty and self.winfo_ismapped():
             self.redraw()
             self.dirty = False
             self.last_draw = self.tiles.version
-        self.timer = self.after(100,self.poll)
+        self.timer = self.after(100, self.poll)
 
-    def basemap(self,w,h):
-        station = self.station
-        self.zoom = fit_zoom(station,self.radius,w,h)
-        key = (station.lat,station.lon,self.radius,w,h,self.tiles.version)
-        if key == self.base_key:return self.base
-        level = int(math.floor(self.zoom))
-        factor = 2**(self.zoom-level)
-        cx,cy = world_pixel(station.lat,station.lon,level)
-        left,top = cx-w/(2*factor),cy-h/(2*factor)
-        x0,x1 = math.floor(left/256),math.floor((left+w/factor)/256)
-        y0,y1 = math.floor(top/256),math.floor((top+h/factor)/256)
-        keys = {(level,x%(2**level),y) for x in range(x0,x1+1) for y in range(y0,y1+1) if 0<=y<2**level}
+    @staticmethod
+    def view_origin(view, width, height):
+        x, y = world_pixel(view.lat, view.lon, view.zoom)
+        return x - width / 2, y - height / 2
+
+    def basemap(self, view, width, height):
+        key = (view, width, height, self.tiles.version)
+        if key == self.base_key:
+            return self.base
+        level = math.floor(view.zoom)
+        factor = 2**(view.zoom - level)
+        span = 2**level
+        left, top = self.view_origin(view, width, height)
+        left, top = left / factor, top / factor
+        x0, x1 = math.floor(left / TILE_SIZE), math.ceil((left + width / factor) / TILE_SIZE)
+        y0, y1 = math.floor(top / TILE_SIZE), math.ceil((top + height / factor) / TILE_SIZE)
+        keys = {(level, x % span, y) for x in range(x0, x1)
+                for y in range(max(y0, 0), min(y1, span))}
         self.tiles.set_view(keys)
-        mosaic = Image.new('RGB',((x1-x0+1)*256,(y1-y0+1)*256),'#edf1ef')
-        draw = ImageDraw.Draw(mosaic)
-        missing = 0
-        for x in range(x0,x1+1):
-            for y in range(y0,y1+1):
-                tile = self.tiles.get((level,x%(2**level),y)) if 0<=y<2**level else None
-                xy = ((x-x0)*256,(y-y0)*256)
-                if tile is not None:mosaic.paste(tile,xy)
+        mosaic = Image.new('RGB', ((x1 - x0) * TILE_SIZE, (y1 - y0) * TILE_SIZE), '#edf1ef')
+        sketch = ImageDraw.Draw(mosaic)
+        for x in range(x0, x1):
+            for y in range(max(y0, 0), min(y1, span)):
+                tile = self.tiles.get((level, x % span, y))
+                dx, dy = (x - x0) * TILE_SIZE, (y - y0) * TILE_SIZE
+                if tile is not None:
+                    mosaic.paste(tile, (dx, dy))
                 else:
-                    missing += 1
-                    draw.rectangle((xy[0],xy[1],xy[0]+255,xy[1]+255),outline='#d6dfdc')
-        self.missing = missing
-        self.base = mosaic.transform((w,h),Image.Transform.AFFINE,
-                    (1/factor,0,left-x0*256,0,1/factor,top-y0*256),resample=Image.Resampling.BILINEAR)
+                    sketch.rectangle((dx, dy, dx + TILE_SIZE - 1, dy + TILE_SIZE - 1), outline='#d6dfdc')
+        self.base = mosaic.transform((width, height), Image.Transform.AFFINE,
+                                     (1 / factor, 0, left - x0 * TILE_SIZE,
+                                      0, 1 / factor, top - y0 * TILE_SIZE),
+                                     resample=Image.Resampling.BILINEAR)
         self.base_key = key
         return self.base
 
+    @staticmethod
+    def copies(left, right, span, width):
+        return range(math.ceil(-right / span), math.floor((width - left) / span) + 1)
+
+    def draw_route(self, project, span, width):
+        path = [project(lat, lon) for lat, lon in self.route]
+        xs = [x for x, _ in path]
+        for copy in self.copies(min(xs), max(xs), span, width):
+            points = [(x + copy * span, y) for x, y in path]
+            self.canvas.create_line(points, fill='#b15b03', width=2, dash=(6, 5), tags='annotation')
+
+    def draw_marker(self, x, y, text, color):
+        self.canvas.create_oval(x - 5, y - 5, x + 5, y + 5, fill=color,
+                                outline='white', width=2, tags='annotation')
+        self.canvas.create_text(x + 9, y + 11, text=text, anchor='w', fill='#13383e',
+                                font=(self.font, 10, 'bold'), tags='annotation')
+
+    def draw_scale(self, view, left, top, height, span):
+        y = max(0, min(span, top + height - 30))
+        here = world_latlon(left + 16, y, view.zoom)
+        there = world_latlon(left + 116, y, view.zoom)
+        _, km100 = bearing_distance(*here, *there)
+        exponent = 10**math.floor(math.log10(km100))
+        nice = max(v * exponent for v in (1, 2, 5) if v * exponent <= km100)
+        length = 100 * nice / km100
+        scale = f'{nice:g} km' if nice >= 1 else f'{nice * 1000:g} m'
+        self.canvas.create_rectangle(8, height - 39, 130, height - 7, fill='white',
+                                     outline='', tags='annotation')
+        self.canvas.create_line(16, height - 15, 16 + length, height - 15,
+                                fill='#203c40', width=3, tags='annotation')
+        self.canvas.create_text(16, height - 28, text=scale, anchor='w', fill='#203c40',
+                                font=(self.font, 9), tags='annotation')
+
     def redraw(self):
-        w,h = max(200,self.canvas.winfo_width()),max(200,self.canvas.winfo_height())
+        width, height = self.size()
+        view = self.current_view()
+        span = TILE_SIZE * 2**view.zoom
+        left, top = self.view_origin(view, width, height)
+
+        def project(lat, lon):
+            x, y = world_pixel(lat, lon, view.zoom)
+            return x - left, y - top
+
         self.canvas.delete('annotation')
-        if self.station is None:
-            image = Image.new('RGB',(w,h),'#e8efed')
-            self.canvas.create_text(w/2,h/2,text=self.t('map_no_station'),
-                      justify='center',font=(self.font,15),fill='#435b63',tags='annotation')
-            self.state_text.set(self.t('station_prompt'))
-            self.target_text.set(self.t('beam_label'))
+        image = self.basemap(view, width, height)
+        station = self.station
+        if station:
+            x, y = project(station.lat, station.lon)
+            margin = self.BEAM_LENGTH
+            centers = [(x + copy * span, y) for copy in
+                       self.copies(x - margin, x + margin, span, width)]
+            if self.azimuth is not None and not self.picker:
+                overlay = Image.new('RGBA', image.size)
+                draw = ImageDraw.Draw(overlay)
+                for center in centers:
+                    points = cone_polygon(center, self.azimuth, self.opening, self.BEAM_LENGTH)
+                    draw.polygon(points, fill=(22, 133, 237, round(255 * self.opacity)))
+                    draw.line(points + [center], fill=(12, 104, 205, 200), width=2)
+                    tip = bearing_tip(center, self.azimuth, self.BEAM_LENGTH)
+                    draw.line([center, tip], fill=(0, 106, 220, 240), width=2)
+                image = Image.alpha_composite(image.convert('RGBA'), overlay).convert('RGB')
+            for center in centers:
+                if 0 <= center[0] <= width and 0 <= center[1] <= height:
+                    self.draw_marker(*center, station.name, '#07596f')
+        if self.target and not self.picker:
+            self.draw_route(project, span, width)
+            grid, lat, lon, bearing, km = self.target
+            name = grid or self.t('map_point')
+            x, y = project(lat, lon)
+            for copy in self.copies(x, x, span, width):
+                if 0 <= y <= height:
+                    self.draw_marker(x + copy * span, y, name, '#e78c28')
+            self.target_text.set(self.t('map_target', grid=name, bearing=bearing, distance=km))
         else:
-            image = self.basemap(w,h).convert('RGBA')
-            overlay = Image.new('RGBA',(w,h),(0,0,0,0));draw = ImageDraw.Draw(overlay)
-            center = (w/2,h/2)
-            if self.azimuth is not None:
-                points = cone_polygon(self.station,self.azimuth,self.opening,self.radius,self.zoom,w,h)
-                draw.polygon(points,fill=(22,133,237,int(255*self.opacity)))
-                draw.line(points+[center],fill=(12,104,205,200),width=2)
-                lat,lon = destination(self.station.lat,self.station.lon,self.azimuth,self.radius)
-                tip = screen_point(lat,lon,self.station,self.zoom,w,h)
-                draw.line([center,tip],fill=(0,106,220,240),width=2)
-            image = Image.alpha_composite(image,overlay).convert('RGB')
-            if self.target:
-                grid,lat,lon,bearing,km = self.target
-                path = [center]
-                for i in range(1,33):
-                    p = destination(self.station.lat,self.station.lon,bearing,min(km,self.radius)*i/32)
-                    path.append(screen_point(*p,self.station,self.zoom,w,h))
-                flat = [n for point in path for n in point]
-                self.canvas.create_line(*flat,fill='#b15b03',width=2,dash=(6,5),tags='annotation')
-                x,y = screen_point(lat,lon,self.station,self.zoom,w,h)
-                visible = 12<x<w-12 and 12<y<h-12
-                if visible:
-                    self.canvas.create_oval(x-5,y-5,x+5,y+5,fill='#ffa43c',outline='#553000',width=2,tags='annotation')
-                    self.canvas.create_text(x+10,y-10,text=grid,anchor='w',fill='#663300',font=(self.font,11,'bold'),tags='annotation')
-                self.target_text.set(self.t('map_target',grid=grid,bearing=bearing,distance=km))
-            else:self.target_text.set(self.t('beam_label'))
-            self.canvas.create_oval(w/2-6,h/2-6,w/2+6,h/2+6,fill='#07596f',outline='white',width=2,tags='annotation')
-            self.canvas.create_text(w/2+11,h/2+13,text=self.station.name,anchor='w',fill='#13383e',font=(self.font,10,'bold'),tags='annotation')
-            self.canvas.create_text(20,20,text='N ↑',fill='#153b43',font=(self.font,15,'bold'),tags='annotation')
-            # Barra de escala local por distância geodésica entre pixels.
-            lat1,lon1 = world_latlon(*world_pixel(self.station.lat,self.station.lon,self.zoom),self.zoom)
-            px,py = world_pixel(self.station.lat,self.station.lon,self.zoom)
-            lat2,lon2 = world_latlon(px+100,py,self.zoom)
-            _,km100 = bearing_distance(lat1,lon1,lat2,lon2)
-            exponent = 10**math.floor(math.log10(km100))
-            nice = max(v*exponent for v in (1,2,5) if v*exponent<=km100)
-            length = 100*nice/km100
-            self.canvas.create_rectangle(10,h-43,145,h-8,fill='white',outline='',tags='annotation')
-            self.canvas.create_line(20,h-18,20+length,h-18,fill='#203c40',width=3,tags='annotation')
-            self.canvas.create_text(20,h-30,text=f'{nice:g} km',anchor='w',fill='#203c40',font=(self.font,10),tags='annotation')
-            heading = self.t('map_heading',angle=self.azimuth) if self.azimuth is not None else self.t('cone_hidden')
-            self.state_text.set(self.t('map_state',heading=heading,opening=self.opening,radius=self.radius))
-            if self.missing:
-                self.state_text.set(self.state_text.get()+' · '+self.t(self.tiles.problem or 'loading_map'))
-        self.photo = ImageTk.PhotoImage(image,master=self.canvas)
-        self.canvas.itemconfigure(self.image_id,image=self.photo)
+            self.target_text.set('')
+        heading = self.t('map_heading', angle=self.azimuth) if self.azimuth is not None else self.t('cone_hidden')
+        self.state_text.set(self.t('map_state', heading=heading, opening=self.opening)
+                            if station and not self.picker else '')
+        self.canvas.create_text(25, 22, text='N ↑', fill='#153b43',
+                                font=(self.font, 13, 'bold'), tags='annotation')
+        self.draw_scale(view, left, top, height, span)
+        self.map_status = self.tiles.view_status()
+        if self.map_status:
+            text = self.canvas.create_text(width / 2, 9, text=self.t(self.map_status),
+                                           anchor='n', width=max(100, width - 110),
+                                           font=(self.font, 10, 'bold'), fill='#203c40',
+                                           tags='annotation')
+            x0, y0, x1, y1 = self.canvas.bbox(text)
+            box = self.canvas.create_rectangle(x0 - 7, y0 - 3, x1 + 7, y1 + 3,
+                                               fill='white', outline='', tags='annotation')
+            self.canvas.tag_lower(box, text)
+        self.photo = ImageTk.PhotoImage(image, master=self.canvas)
+        self.canvas.itemconfigure(self.image_id, image=self.photo)
         self.canvas.tag_lower(self.image_id)
 
     def close(self):
         self.closed = True
         if self.timer:
-            try:self.after_cancel(self.timer)
-            except tk.TclError:pass
+            self.after_cancel(self.timer)
         self.tiles.close()

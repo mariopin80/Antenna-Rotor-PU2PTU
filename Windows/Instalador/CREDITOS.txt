@@ -1,4 +1,4 @@
-Rotor PU2PTU 1.3.0
+Rotor PU2PTU 1.3.1
 Autor: Mario Pin - PU2PTU
 
 Este instalador inclui componentes redistribuiveis de terceiros:

@@ -22,7 +22,7 @@ Erros: `ERR,ANGLE`, `ERR,SPEED`, `ERR,LOCAL`, `ERR,FAULT`, `ERR,CONFIG`, `ERR,CO
 
 Linhas longas, caracteres de controle ou fragmentos incompletos por mais de 250 ms são descartados até o próximo LF.
 
-Ao iniciar, o Uno envia `BOOT,1.2`, `ROTOR,2,1.2` e o nível. Uma resposta HELLO repetida é normal; BOOT após conexão estabelecida significa reinício e exige nova conexão. O aplicativo Windows 1.3.0 exige identidade `ROTOR,2,1.2` e lê SPEED antes de habilitar comandos. Não aplica configuração de velocidade armazenada no PC.
+Ao iniciar, o Uno envia `BOOT,1.2`, `ROTOR,2,1.2` e o nível. Uma resposta HELLO repetida é normal; BOOT após conexão estabelecida significa reinício e exige nova conexão. O aplicativo Windows 1.3.1 exige identidade `ROTOR,2,1.2` e lê SPEED antes de habilitar comandos. Não aplica configuração de velocidade armazenada no PC.
 
 ## Telemetria
 

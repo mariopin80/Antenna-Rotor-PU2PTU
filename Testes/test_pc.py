@@ -66,9 +66,11 @@ class InputTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'posix' and pc.serial is not None, 'Requer PTY Linux e pySerial')
 class TransportTests(unittest.TestCase):
-    def setUp(self):
+    def start_link(self, initial_speed=True, answer_speed=True):
         import pty
         self.master, self.slave = pty.openpty()
+        self.initial_speed = initial_speed
+        self.answer_speed = answer_speed
         self.link = pc.SerialLink(os.ttyname(self.slave))
         self.stop_event = threading.Event()
         self.commands = []
@@ -93,9 +95,10 @@ class TransportTests(unittest.TestCase):
                     self.commands.append(cmd)
                     if cmd == 'HELLO':
                         # Inicializacao pode ter identidade duplicada, como no Uno.
-                        os.write(self.master, b'BOOT,1.2\nROTOR,2,1.2\nSPEED,6\nROTOR,2,1.2\n')
+                        speed = b'SPEED,6\n' if self.initial_speed else b''
+                        os.write(self.master, b'BOOT,1.2\nROTOR,2,1.2\n' + speed + b'ROTOR,2,1.2\n')
                         identified = True
-                    elif cmd == 'SPEED?':
+                    elif cmd == 'SPEED?' and self.answer_speed:
                         os.write(self.master,b'SPEED,6\n')
                     elif cmd.startswith('SPEED,'):
                         os.write(self.master,b'OK,SPEED\n'+cmd.encode()+b'\n')
@@ -108,11 +111,13 @@ class TransportTests(unittest.TestCase):
         while time.monotonic()<end:
             try: kind,payload = self.link.events.get(timeout=.05)
             except queue.Empty: continue
-            if kind == 'error': self.fail(payload)
             if kind == desired: return payload
+            if kind == 'error': self.fail(payload)
         self.fail('Evento não recebido: '+desired)
 
     def tearDown(self):
+        if not hasattr(self, 'link'):
+            return
         self.link.close()
         self.link.thread.join(timeout=1)
         self.stop_event.set()
@@ -121,6 +126,7 @@ class TransportTests(unittest.TestCase):
         os.close(self.slave)
 
     def test_handshake_and_stop(self):
+        self.start_link()
         self.wait_event('identified')
         s = self.wait_event('status')
         self.assertEqual(s.azimuth, 120)
@@ -133,13 +139,26 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn('PING',self.commands)  # worker nao cria heartbeat proprio.
 
     def test_speed_round_trip(self):
+        self.start_link()
         self.wait_event('identified')
         self.assertEqual(self.wait_event('speed'),6)
         self.link.send('SPEED,3')
         self.assertEqual(self.wait_event('speed'),3)
         self.assertIn('SPEED,3',self.commands)
 
+    def test_missing_initial_speed_is_requeried(self):
+        self.start_link(initial_speed=False)
+        self.assertEqual(self.wait_event('speed'), 6)
+        self.assertIn('SPEED?', self.commands)
+
+    def test_initial_speed_deadline_expires_despite_telemetry(self):
+        self.start_link(initial_speed=False, answer_speed=False)
+        self.assertEqual(self.wait_event('status').azimuth, 120)
+        self.assertEqual(self.wait_event('error', timeout=4), 'speed_timeout')
+        self.assertIn('SPEED?', self.commands)
+
     def test_board_reset_disconnects(self):
+        self.start_link()
         self.wait_event('identified')
         self.wait_event('status')
         os.write(self.master,b'BOOT,1.2\nROTOR,2,1.2\n')
@@ -153,6 +172,7 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(error,'board_reset')
 
     def test_partial_frame_and_no_heartbeat(self):
+        self.start_link()
         self.wait_event('identified')
         self.wait_event('status')
         self.stop_event.set();self.thread.join(timeout=1)
