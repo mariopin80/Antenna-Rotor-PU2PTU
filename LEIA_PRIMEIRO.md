@@ -1,16 +1,16 @@
-# Rotor PU2PTU — Windows 1.4.0 / Arduino 1.2
+# Rotor PU2PTU — Windows 1.4.1 / Arduino 1.2
 
 Autor: Mario Pin – PU2PTU
 
-A versão 1.4.0 acrescenta os perfis GS-232A e GS-232B, integração com N1MM+, busca por indicativo, seis posições salvas e grids de até oito caracteres. O mapa mostra os dois trajetos entre a estação e o destino.
+O botão **Configurações** dá acesso aos ajustes de estação, comunicação, QRZ.com e N1MM+. A última seção aberta é retomada ao voltar às configurações durante a mesma execução.
 
 ## Instalar ou atualizar
 
 1. Feche o aplicativo aberto.
 2. Para usar a controladora PU2PTU com **Arduino Uno**, verifique se o firmware é 1.2. O sketch completo está em `Arduino/rotor_1_2/rotor_1_2.ino` e o guia de gravação em `Arduino/GUIA_FIRMWARE_1.2.md`.
-3. Execute **Rotor_PU2PTU_1.4.0_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
+3. Execute **Rotor_PU2PTU_1.4.1_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
 4. Abra pelo atalho **Rotor PU2PTU**. Para experimentar sem Arduino, use **Rotor PU2PTU - Simulacao** no menu Iniciar.
-5. Abra **Configurar estação → Conexão**. Selecione o protocolo, a porta serial e a taxa da controladora. Clique **Aplicar configurações** e depois **Conectar**. Feche o Monitor Serial da IDE antes de abrir uma conexão com o Uno.
+5. Abra **Configurações → Comunicação**. Selecione o protocolo, a porta serial e a taxa da controladora. Clique **Aplicar configurações** e depois **Conectar**. Feche o Monitor Serial da IDE antes de abrir uma conexão com o Uno.
 
 O instalador inclui Python, Tcl/Tk e as bibliotecas. O perfil **PU2PTU** utiliza o firmware 1.2 com protocolo USB 2, identificação, telemetria e ajuste de PWM a **115200 baud**. Os perfis **GS-232A** e **GS-232B** sugerem **9600 baud** e usam a posição recebida para o azimute e o cone. Ajuste a taxa conforme a controladora. Os perfis GS-232 controlam azimute por comandos de grau inteiro.
 
@@ -26,7 +26,7 @@ As pequenas bandeiras no canto inferior direito selecionam inglês (EUA), portug
 
 ## Configurar a estação e o feixe
 
-Clique **Configurar estação** no alto do mapa. O formulário aparece na própria janela, no lugar do mapa, e contém:
+Clique **Configurações → Estação** no alto do mapa. O formulário aparece na própria janela, no lugar do mapa, e contém:
 
 - Nome ou indicativo da estação.
 - Coordenadas WGS84 em graus decimais, com Sul e Oeste negativos. Digite os valores usando ponto ou vírgula ou use **Selecionar no mapa**. Um clique preenche as coordenadas no formulário.
@@ -39,7 +39,7 @@ O Norte fica para cima. A calibração do rotor deve usar Norte verdadeiro para 
 
 ## Integração com N1MM Logger+
 
-Em **Configurar estação → Conexão**, marque **Receber comandos do N1MM+ neste PC**. O app escuta `127.0.0.1:12040`. Configure a saída **Rotor** para esse endereço e feche a ferramenta N1MM Rotor se ela já estiver usando a porta. Se preencher o nome do rotor, use o mesmo valor que estiver em **Rotor Description** no N1MM+.
+Em **Configurações → N1MM+**, marque **Receber comandos do N1MM+ neste PC**. O app escuta `127.0.0.1:12040`. Configure a saída **Rotor** para esse endereço e feche a ferramenta N1MM Rotor se ela já estiver usando a porta. Se preencher o nome do rotor, use o mesmo valor que estiver em **Rotor Description** no N1MM+.
 
 Na janela de entrada do logger, use **Alt+J** com um indicativo ou rumo, ou escolha **Turn Rotor** no menu de um spot. **Ctrl+Alt+J** envia parada. O Rotor PU2PTU recebe o rumo do logger e usa o perfil serial conectado. [Documentação do N1MM+](https://n1mmwp.hamdocs.com/setup/interfacing/)
 
@@ -91,7 +91,9 @@ Digite um ângulo de 0° a 360° e pressione **APONTAR** ou Enter no campo. Para
 
 Para escolher um ponto no mapa, clique onde quer apontar, confira o azimute e a distância e use **APONTAR PARA O DESTINO**. O apontamento pelo mapa usa o rumo do short path. O cálculo de ângulo e distância também funciona sem internet.
 
-Para buscar por indicativo, digite-o em **Destino por indicativo** e clique **Buscar no QRZ**. Entre na conta quando solicitado. As credenciais ficam em memória durante a execução. O QRZ.com pode exigir assinatura para retornar localização pela API. Quando a consulta devolver coordenadas ou grid, confira a estação no mapa e clique **APONTAR PARA O DESTINO**. [Documentação do QRZ.com](https://www.qrz.com/docs/xml/current_spec.html)
+Para configurar ou trocar a conta de busca, abra **Configurações → QRZ.com**, preencha usuário e senha e clique **Aplicar configurações**. Para trocar só a senha, mantenha o usuário preenchido e digite a nova senha. Para remover a conta, clique **Limpar conta** e aplique. As credenciais ficam em memória durante a execução.
+
+Digite um indicativo em **Destino por indicativo** e clique **Buscar no QRZ**. O QRZ.com pode exigir assinatura para retornar localização pela API. Quando a consulta devolver coordenadas ou grid, confira a estação no mapa e clique **APONTAR PARA O DESTINO**. [Documentação do QRZ.com](https://www.qrz.com/docs/xml/current_spec.html)
 
 Para memorizar uma direção, clique **Gravar posição atual** e escolha um dos seis botões numerados. Em operação normal, clique em um botão preenchido para apontar para a memória correspondente.
 

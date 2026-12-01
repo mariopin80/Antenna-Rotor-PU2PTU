@@ -1,3 +1,14 @@
+# Validação — Windows 1.4.1 / Arduino 1.2 — 01/12/2026
+
+- 48 testes Python passaram em Linux com Tk e simulação. O teste de ícones pela API `WM_GETICON` exige Windows.
+- A interface permitiu reabrir Comunicação com o rotor simulado conectado. As quatro seções e os botões de aplicação ficaram visíveis nos cinco idiomas a 980 × 720, com escala de 150% e painel de configurações de 343 px.
+- O teste de QRZ.com simulou uma senha recusada, a alteração pelo formulário e uma busca bem-sucedida. Também verificou a remoção da conta e a proteção contra uma resposta antiga da sessão substituída.
+- 25 cenários do firmware Arduino passaram com entradas e saídas simuladas.
+- O instalador x64 passou por extração e 34 verificações estáticas, incluindo versão, bibliotecas, atalhos e integridade dos arquivos contra os fontes.
+- A execução nativa do instalador no Windows e a autenticação em uma conta real do QRZ.com permanecem pendentes.
+
+---
+
 # Validação — Windows 1.4.0 / Arduino 1.2 — 01/12/2026
 
 - 47 testes Python aprovados em Linux com Tk e duas variantes seriais GS-232 exercitadas por portas virtuais. A verificação `WM_GETICON` exige Windows.

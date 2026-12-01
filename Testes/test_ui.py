@@ -48,7 +48,7 @@ class UserInterfaceTests(unittest.TestCase):
                 self.assertTrue(app.ready)
                 app.apply_station(Station.from_values('PU2PTU', grid='GG66dr12'))
                 with patch.object(app.station_panel, 'ports', return_value=['COM7']):
-                    app.edit_station(connection=True)
+                    app.edit_station(section='connection')
                     pump()
                     self.assertEqual(tuple(app.station_panel.port_combo['values']), ('COM7',))
                     app.station_panel.protocol.set('GS-232B')
@@ -59,6 +59,19 @@ class UserInterfaceTests(unittest.TestCase):
                     with patch('rotor_pc.n1mm_socket', return_value=listener):
                         self.assertTrue(app.station_panel.commit())
                 self.assertEqual(app.settings_store.load()['serial_config'], SerialSettings('GS-232B', 'COM7', 9600))
+                app.map_panel.station_button.invoke()
+                pump()
+                self.assertEqual(app.station_panel.section, 'connection')
+                self.assertEqual(app.station_panel.port.get(), 'COM7')
+                self.assertEqual(app.station_panel.protocol.get(), 'GS-232B')
+                self.assertTrue(app.station_panel.protocol_combo.winfo_ismapped())
+                for section in ('qrz', 'n1mm', 'station', 'connection'):
+                    app.station_panel.section_buttons[section].invoke()
+                    root.update_idletasks()
+                    self.assertEqual(app.station_panel.section, section)
+                    self.assertTrue(app.station_panel.sections[section].winfo_ismapped())
+                    self.assertTrue(all(button.winfo_ismapped() for button in app.station_panel.section_buttons.values()))
+                app.close_station()
                 self.assertEqual(len(app.preset_buttons), 6)
                 app.save_preset_button.invoke()
                 app.preset_buttons[0].invoke()
@@ -98,6 +111,82 @@ class UserInterfaceTests(unittest.TestCase):
                 app.grid_move_button.invoke()
                 self.assertEqual(app.link.mode, 3)
                 self.assertFalse(errors)
+            finally:
+                app.close()
+
+    def test_qrz_password_replaced_in_settings_after_rejected_login(self):
+        from io import BytesIO
+        import tkinter as tk
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+        from rotor_geo import Station
+        from rotor_map import TileStore
+        from rotor_pc import RotorApp
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.tk.call('tk', 'scaling', 2.0)
+            app = RotorApp(root, simulate=True, settings_dir=folder,
+                           tile_store=TileStore(Path(folder) / 'tiles', online=False))
+            root.geometry('980x720')
+
+            def pump(seconds=.18):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    root.update()
+                    time.sleep(.005)
+
+            def response(body):
+                return BytesIO(b'<QRZDatabase>' + body + b'</QRZDatabase>')
+
+            try:
+                pump(.4)
+                app.body.sash_place(0, 630, 0)
+                app.apply_station(Station.from_values('PU2PTU', grid='GG66dr'))
+                app.callsign.set('PY2ABC')
+                app.lookup_button.invoke()
+                panel = app.station_panel
+                root.update_idletasks()
+                self.assertTrue(app.settings_open)
+                self.assertEqual(panel.section, 'qrz')
+                self.assertTrue(all(b.winfo_ismapped() and b.winfo_width() >= b.winfo_reqwidth()
+                                    for b in panel.section_buttons.values()))
+                self.assertTrue(panel.qrz_password_entry.cget('show'))
+                panel.qrz_user.set('test-user')
+                self.assertFalse(panel.commit())
+                panel.qrz_password.set('mock-incorrect')
+                self.assertTrue(panel.commit())
+                rejected_client = app.qrz
+                rejected = HTTPError('https://xmldata.qrz.com/xml/current/', 401, 'Unauthorized', {}, None)
+                with patch('rotor_network.urlopen', side_effect=[rejected,
+                        response(b'<Session><Key>example</Key></Session>'),
+                        response(b'<Callsign><grid>GG67aa42</grid></Callsign>')]):
+                    app.lookup_button.invoke()
+                    pump()
+                    self.assertTrue(app.qrz_auth_failed)
+                    self.assertEqual(app.lookup_text.get(), app.t('qrz_auth'))
+                    app.lookup_button.invoke()
+                    self.assertTrue(app.settings_open)
+                    self.assertEqual(panel.section, 'qrz')
+                    self.assertEqual(panel.qrz_user.get(), 'test-user')
+                    self.assertEqual(panel.qrz_password.get(), '')
+                    panel.qrz_password.set('mock-correct')
+                    self.assertTrue(panel.commit())
+                    self.assertEqual(panel.qrz_password.get(), '')
+                    self.assertIsNot(app.qrz, rejected_client)
+                    app.lookup_busy = True
+                    app.lookup_results.put((app.lookup_id, rejected_client, None, 'qrz_auth'))
+                    app.poll_lookup()
+                    self.assertFalse(app.qrz_auth_failed)
+                    app.lookup_button.invoke()
+                    pump()
+                self.assertEqual(app.map_panel.target_label, 'PY2ABC')
+                self.assertEqual(app.link.mode, 0)
+                self.assertNotIn('mock-correct', app.settings_store.path.read_text(encoding='utf-8'))
+                app.edit_station(section='qrz')
+                panel.clear_qrz()
+                self.assertTrue(panel.commit())
+                self.assertIsNone(app.qrz)
             finally:
                 app.close()
 
