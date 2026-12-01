@@ -2,6 +2,11 @@
 
 As versões do aplicativo Windows e do firmware são independentes.
 
+## Windows 1.4.1 / firmware 1.2 — 01/12/2026
+
+- Acesso permanente a Estação, Comunicação, QRZ.com e N1MM+ em Configurações, com retorno à última seção aberta.
+- Troca e remoção da conta QRZ.com pelo próprio aplicativo, inclusive após senha recusada.
+
 ## Windows 1.4.0 / firmware 1.2 — 01/12/2026
 
 - Perfis seriais PU2PTU, GS-232A e GS-232B com porta COM e taxa configuráveis.

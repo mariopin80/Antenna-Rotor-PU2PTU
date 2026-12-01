@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import re
 import socket
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
@@ -86,6 +87,9 @@ class QrzClient:
             if len(data) > 512 * 1024:
                 raise ValueError('QRZ response exceeds size limit')
             root = ElementTree.fromstring(data)
+        except HTTPError as exc:
+            message = 'qrz_auth' if exc.code == 401 and 'username' in fields else 'qrz_unavailable'
+            raise ValueError(message) from exc
         except (OSError, ElementTree.ParseError, LookupError, ValueError) as exc:
             raise ValueError('qrz_unavailable') from exc
         for node in root.iter():
@@ -95,7 +99,8 @@ class QrzClient:
         return root
 
     def _login(self):
-        root = self._request(username=self.username, password=self._password, agent='RotorPU2PTU/1.4.0')
+        self._key = ''
+        root = self._request(username=self.username, password=self._password, agent='RotorPU2PTU/1.4.1')
         self._key = root.findtext('Session/Key', '').strip()
         if not self._key:
             raise ValueError('qrz_auth')

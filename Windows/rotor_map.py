@@ -256,7 +256,7 @@ class TileStore:
 
 
 class StationPanel(tk.Frame):
-    """Editor da estação dentro da janela principal."""
+    """Configurações dentro da janela principal."""
 
     def __init__(self, parent, font, translator, apply, cancel, pick, ports):
         super().__init__(parent, bg=BG, padx=16, pady=12)
@@ -271,6 +271,9 @@ class StationPanel(tk.Frame):
         self.protocol, self.port, self.baud = tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.n1mm_enabled, self.keep_in_beam = tk.BooleanVar(), tk.BooleanVar()
         self.n1mm_name = tk.StringVar()
+        self.qrz_user, self.qrz_password, self.qrz_feedback = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        self.original_qrz_user = ''
+        self.qrz_status = 'qrz_not_configured'
         self.original_station = None
         self.error_text = tk.StringVar()
         self.last_error = None
@@ -279,13 +282,38 @@ class StationPanel(tk.Frame):
                          font=(font, 16), anchor='w')
         title.pack(fill='x', pady=(0, 8))
         self.localized.append((title, 'station_title'))
-        self.tabs = ttk.Notebook(self)
-        self.tabs.pack(fill='x')
-        box = tk.Frame(self.tabs, bg=BG, padx=10, pady=4)
-        connection = tk.Frame(self.tabs, bg=BG, padx=10, pady=4)
-        self.tabs.add(box, text=self.t('station_tab'))
-        self.tabs.add(connection, text=self.t('connection_tab'))
-        self.connection_tab = connection
+        navigation = tk.Frame(self, bg=BG)
+        navigation.pack(fill='x', pady=(0, 6))
+        navigation.columnconfigure((0, 1), weight=1, uniform='settings_sections')
+        fields = tk.Frame(self, bg=BG)
+        fields.columnconfigure(0, weight=1)
+        fields.rowconfigure(0, weight=1)
+        self.form = tk.Canvas(fields, bg=BG, width=1, height=1, highlightthickness=0)
+        self.form.grid(row=0, column=0, sticky='nsew')
+        scrollbar = ttk.Scrollbar(fields, orient='vertical', command=self.form.yview)
+        self.form.configure(yscrollcommand=scrollbar.set)
+        content = tk.Frame(self.form, bg=BG)
+        form_window = self.form.create_window(0, 0, window=content, anchor='nw')
+        content.columnconfigure(0, weight=1)
+        self.sections = {}
+        self.section_buttons = {}
+        self.section = 'station'
+        for index, (section, key) in enumerate((('station', 'station_tab'), ('connection', 'connection_tab'),
+                                                ('qrz', 'qrz_tab'), ('n1mm', 'n1mm_tab'))):
+            widget = tk.Button(navigation, text=self.t(key), command=lambda name=section: self.select_section(name),
+                               bg=PANEL, fg=FG, activebackground='#344c61', activeforeground=FG,
+                               bd=0, padx=8, pady=6, font=(font, 10))
+            widget.grid(row=index // 2, column=index % 2, sticky='ew', padx=(0, 5), pady=(0, 4))
+            self.localized.append((widget, key))
+            self.section_buttons[section] = widget
+            page = tk.Frame(content, bg=BG, pady=4)
+            page.grid(row=0, column=0, sticky='ew')
+            self.sections[section] = page
+
+        box = self.sections['station']
+        connection = self.sections['connection']
+        qrz = self.sections['qrz']
+        n1mm = self.sections['n1mm']
         box.columnconfigure((0, 1), weight=1, uniform='coordinates')
         wrapped = []
 
@@ -335,46 +363,64 @@ class StationPanel(tk.Frame):
         label('beam_label', 11, color=FG)
         self.opening_entry = entry(self.opening_value, 12, column=0, span=1)
         label('beam_hint', 13, size=10)
-        for key in ('protocol', 'port_label', 'baud_rate'):
-            widget = tk.Label(connection, text=self.t(key), bg=BG, fg=MUTED,
+        def field_label(page, key):
+            widget = tk.Label(page, text=self.t(key), bg=BG, fg=MUTED,
                               anchor='w', font=(font, 10))
             widget.pack(fill='x', pady=(5, 2))
             self.localized.append((widget, key))
-            if key == 'protocol':
-                combo = ttk.Combobox(connection, textvariable=self.protocol,
-                                     values=PROTOCOLS, state='readonly', width=12)
-                combo.pack(anchor='w')
-                combo.bind('<<ComboboxSelected>>', lambda event: self.baud.set(str(default_baud(self.protocol.get()))))
-            elif key == 'port_label':
-                row = tk.Frame(connection, bg=BG)
-                row.pack(fill='x')
-                self.port_combo = ttk.Combobox(row, textvariable=self.port, state='readonly', width=10)
-                self.port_combo.pack(side='left', padx=(0, 6))
-                refresh = ttk.Button(row, text=self.t('refresh'), command=self.refresh_ports)
-                refresh.pack(side='left')
-                self.localized.append((refresh, 'refresh'))
-            else:
-                combo = ttk.Combobox(connection, textvariable=self.baud,
-                                     values=BAUD_RATES, state='readonly', width=12)
-                combo.pack(anchor='w')
+
+        field_label(connection, 'protocol')
+        self.protocol_combo = ttk.Combobox(connection, textvariable=self.protocol,
+                                           values=PROTOCOLS, state='readonly', width=12)
+        self.protocol_combo.pack(anchor='w')
+        self.protocol_combo.bind('<<ComboboxSelected>>',
+                                 lambda event: self.baud.set(str(default_baud(self.protocol.get()))))
+        field_label(connection, 'port_label')
+        port_row = tk.Frame(connection, bg=BG)
+        port_row.pack(fill='x')
+        self.port_combo = ttk.Combobox(port_row, textvariable=self.port, state='readonly', width=9)
+        self.port_combo.pack(side='left', padx=(0, 6))
+        refresh = ttk.Button(port_row, text=self.t('refresh'), command=self.refresh_ports)
+        refresh.pack(side='left')
+        self.localized.append((refresh, 'refresh'))
+        field_label(connection, 'baud_rate')
+        self.baud_combo = ttk.Combobox(connection, textvariable=self.baud,
+                                       values=BAUD_RATES, state='readonly', width=12)
+        self.baud_combo.pack(anchor='w')
+
+        field_label(qrz, 'qrz_user')
+        self.qrz_user_entry = ttk.Entry(qrz, textvariable=self.qrz_user, width=22)
+        self.qrz_user_entry.pack(anchor='w')
+        field_label(qrz, 'qrz_password')
+        self.qrz_password_entry = ttk.Entry(qrz, textvariable=self.qrz_password, width=22,
+                                            show='•', exportselection=False)
+        self.qrz_password_entry.pack(anchor='w')
+        self.qrz_password_entry.bind('<Return>', lambda event: self.commit())
+        clear_qrz = ttk.Button(qrz, text=self.t('qrz_clear'), command=self.clear_qrz)
+        clear_qrz.pack(anchor='w', pady=(8, 2))
+        self.localized.append((clear_qrz, 'qrz_clear'))
+        self.qrz_status_label = tk.Label(qrz, textvariable=self.qrz_feedback, bg=BG, fg=MUTED,
+                                         font=(font, 10), anchor='w', justify='left')
+        self.qrz_status_label.pack(fill='x', pady=(5, 0))
+
         for key, variable in (('n1mm_enable', self.n1mm_enabled), ('n1mm_beam', self.keep_in_beam)):
-            widget = tk.Checkbutton(connection, text=self.t(key), variable=variable,
+            widget = tk.Checkbutton(n1mm, text=self.t(key), variable=variable,
                                     bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG,
                                     activeforeground=FG, font=(font, 10), anchor='w', justify='left')
             widget.pack(fill='x', pady=(6, 0))
             self.localized.append((widget, key))
             widget.bind('<Configure>', lambda event: event.widget.configure(wraplength=max(100, event.width - 28)))
-        name_label = tk.Label(connection, text=self.t('n1mm_name'), bg=BG, fg=MUTED,
-                              anchor='w', font=(font, 10))
-        name_label.pack(fill='x', pady=(5, 2))
-        self.localized.append((name_label, 'n1mm_name'))
-        ttk.Entry(connection, textvariable=self.n1mm_name, width=18).pack(anchor='w', pady=(0, 5))
+        field_label(n1mm, 'n1mm_name')
+        self.n1mm_name_entry = ttk.Entry(n1mm, textvariable=self.n1mm_name, width=18)
+        self.n1mm_name_entry.pack(anchor='w', pady=(0, 5))
 
-        error = tk.Label(self, textvariable=self.error_text, bg=BG, fg='#ff757d',
+        footer = tk.Frame(self, bg=BG)
+        footer.pack(side='bottom', fill='x')
+        error = tk.Label(footer, textvariable=self.error_text, bg=BG, fg='#ff757d',
                          font=(font, 10), anchor='w', justify='left')
         error.pack(fill='x', pady=(5, 0))
         self.error_label = error
-        buttons = tk.Frame(self, bg=BG)
+        buttons = tk.Frame(footer, bg=BG)
         buttons.pack(anchor='w', pady=(8, 0))
         for key, callback, color in (('cancel', cancel, PANEL), ('apply_station', self.commit, '#23617a')):
             widget = tk.Button(buttons, text=self.t(key), command=callback, bg=color,
@@ -382,16 +428,55 @@ class StationPanel(tk.Frame):
                                bd=0, padx=9, pady=7, font=(font, 10))
             widget.pack(side='left', padx=(0, 6))
             self.localized.append((widget, key))
+        fields.pack(fill='both', expand=True)
+
+        def resize_navigation(event):
+            wrap = max(60, event.width // 2 - 26)
+            for widget in self.section_buttons.values():
+                widget.configure(wraplength=wrap)
+
+        def scroll_bounds(event):
+            if event.widget is self.form:
+                self.form.itemconfigure(form_window, width=event.width)
+            width, height = self.form.winfo_width(), self.form.winfo_height()
+            total = content.winfo_reqheight()
+            self.form.configure(scrollregion=(0, 0, width, total))
+            if total > height:
+                scrollbar.grid(row=0, column=1, sticky='ns')
+            else:
+                scrollbar.grid_remove()
 
         def resize(event):
             for widget, span in wrapped:
                 widget.configure(wraplength=max(80, event.width * span // 2 - 16))
-            self.error_label.configure(wraplength=max(80, event.width - 16))
+            self.qrz_status_label.configure(wraplength=max(80, event.width - 16))
+            scroll_bounds(event)
 
-        box.bind('<Configure>', resize)
+        navigation.bind('<Configure>', resize_navigation)
+        footer.bind('<Configure>', lambda event: self.error_label.configure(wraplength=max(80, event.width - 16)))
+        content.bind('<Configure>', resize)
+        self.form.bind('<Configure>', scroll_bounds)
+        self.form.bind('<MouseWheel>', lambda event: self.form.yview_scroll(-int(event.delta / 120), 'units'))
+        self.form.bind('<Button-4>', lambda event: self.form.yview_scroll(-1, 'units'))
+        self.form.bind('<Button-5>', lambda event: self.form.yview_scroll(1, 'units'))
+        self.select_section(self.section)
+        self.set_qrz_status(self.qrz_status)
         self.update_mode()
 
-    def load(self, station, opening, settings, connection=False):
+    def select_section(self, section):
+        self.section = section
+        for name, page in self.sections.items():
+            (page.grid if name == section else page.grid_remove)()
+            self.section_buttons[name].configure(bg='#23617a' if name == section else PANEL)
+        self.form.yview_moveto(0)
+
+    def focus_section(self):
+        control = {'station': self.name_entry, 'connection': self.port_combo,
+                   'qrz': self.qrz_password_entry if self.qrz_user.get() else self.qrz_user_entry,
+                   'n1mm': self.n1mm_name_entry}[self.section]
+        control.focus_set()
+
+    def load(self, station, opening, settings, *, section=None, qrz_user='', qrz_status='qrz_not_configured'):
         self.original_station = station
         self.name.set(station.name if station else 'PU2PTU')
         self.mode.set('grid' if station and station.grid else 'coords')
@@ -406,9 +491,24 @@ class StationPanel(tk.Frame):
         self.n1mm_enabled.set(settings['n1mm_enabled'])
         self.keep_in_beam.set(settings['keep_in_beam'])
         self.n1mm_name.set(settings['n1mm_name'])
+        self.original_qrz_user = qrz_user
+        self.qrz_user.set(qrz_user)
+        self.qrz_password.set('')
+        self.set_qrz_status(qrz_status)
         self.refresh_ports()
-        self.tabs.select(1 if connection else 0)
+        self.select_section(section or self.section)
         self.update_mode()
+
+    def set_qrz_status(self, key):
+        self.qrz_status = key
+        self.qrz_feedback.set(self.t(key))
+        self.qrz_status_label.configure(fg='#ff757d' if key == 'qrz_auth' else MUTED)
+
+    def clear_qrz(self):
+        self.qrz_user.set('')
+        self.qrz_password.set('')
+        self.set_qrz_status('qrz_clear_pending' if self.original_qrz_user else 'qrz_not_configured')
+        self.qrz_user_entry.focus_set()
 
     def refresh_ports(self):
         ports = self.ports()
@@ -418,8 +518,7 @@ class StationPanel(tk.Frame):
     def refresh_language(self):
         for widget, key in self.localized:
             widget.configure(text=self.t(key))
-        for index, key in enumerate(('station_tab', 'connection_tab')):
-            self.tabs.tab(index, text=self.t(key))
+        self.set_qrz_status(self.qrz_status)
         if self.last_error:
             self.error_text.set(self.t.error(self.last_error))
 
@@ -438,6 +537,14 @@ class StationPanel(tk.Frame):
         self.mode.set('coords')
         self.update_mode()
 
+    def qrz_credentials(self):
+        username, password = self.qrz_user.get().strip(), self.qrz_password.get()
+        if not (username or password):
+            return ('', '') if self.original_qrz_user else None
+        if not username or (not password and username != self.original_qrz_user):
+            raise ValueError('qrz_need_both')
+        return (username, password) if password else None
+
     def commit(self):
         try:
             if self.mode.get() == 'grid':
@@ -448,6 +555,15 @@ class StationPanel(tk.Frame):
                 station = Station.from_values(self.name.get(), self.lat.get(), self.lon.get())
             opening = number(self.opening_value.get(), 1, 360, 'Abertura do feixe')
         except ValueError as exc:
+            self.select_section('station')
+            self.last_error = str(exc)
+            self.error_text.set(self.t.error(self.last_error))
+            return False
+        try:
+            credentials = self.qrz_credentials()
+        except ValueError as exc:
+            self.select_section('qrz')
+            self.focus_section()
             self.last_error = str(exc)
             self.error_text.set(self.t.error(self.last_error))
             return False
@@ -455,7 +571,7 @@ class StationPanel(tk.Frame):
         self.apply_callback(station, opening, {
             'serial_config': config, 'n1mm_enabled': self.n1mm_enabled.get(),
             'keep_in_beam': self.keep_in_beam.get(), 'n1mm_name': self.n1mm_name.get().strip()[:64],
-        })
+        }, credentials)
         return True
 
 

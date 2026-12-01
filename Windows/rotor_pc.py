@@ -1,4 +1,4 @@
-"""Rotor PU2PTU 1.4.0. Python 3.11+ / Tk / pySerial 3.5.
+"""Rotor PU2PTU 1.4.1. Python 3.11+ / Tk / pySerial 3.5.
 Controle de movimento no Arduino; Windows envia comandos e acompanha estado.
 Execute --simular para experimentar sem hardware. Nao substitui ensaio real.
 """
@@ -14,7 +14,7 @@ from pathlib import Path
 import threading
 import time
 import tkinter as tk
-from tkinter import font as tkfont, ttk, simpledialog
+from tkinter import font as tkfont, ttk
 
 try:
     import serial
@@ -33,7 +33,7 @@ from PIL import ImageTk
 
 PWM_LEVELS = (70, 90, 110, 140, 175, 220)
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 FIRMWARE_VERSION = "1.2"
 INITIAL_SPEED_DEADLINE = 2.5
 INITIAL_SPEED_RETRY = .5
@@ -439,35 +439,6 @@ class DemoLink:
         self.verified = False
 
 
-class QrzLogin(simpledialog.Dialog):
-    def __init__(self, parent, translate):
-        self.t = translate
-        super().__init__(parent, title=translate('qrz_account'))
-
-    def body(self, parent):
-        ttk.Label(parent, text=self.t('qrz_user')).grid(sticky='w')
-        self.username = ttk.Entry(parent, width=27)
-        self.username.grid(sticky='ew', pady=(0, 6))
-        ttk.Label(parent, text=self.t('qrz_password')).grid(sticky='w')
-        self.password = ttk.Entry(parent, show='•', width=27)
-        self.password.grid(sticky='ew')
-        return self.username
-
-    def buttonbox(self):
-        box = ttk.Frame(self, padding=6)
-        ttk.Button(box, text=self.t('connect'), command=self.ok).pack(side='left', padx=4)
-        ttk.Button(box, text=self.t('cancel'), command=self.cancel).pack(side='left', padx=4)
-        self.bind('<Return>', self.ok)
-        self.bind('<Escape>', self.cancel)
-        box.pack()
-
-    def validate(self):
-        return bool(self.username.get().strip() and self.password.get())
-
-    def apply(self):
-        self.result = QrzClient(self.username.get().strip(), self.password.get())
-
-
 class RotorApp:
     def __init__(self, root: tk.Tk, simulate: bool = False, *, settings_dir=None, tile_store=None):
         self.root, self.simulate = root, simulate
@@ -496,6 +467,7 @@ class RotorApp:
         self.beam_notice = None
         self.saving_preset = False
         self.qrz = None
+        self.qrz_auth_failed = False
         self.lookup_results = queue.Queue()
         self.lookup_id = 0
         self.lookup_busy = False
@@ -781,22 +753,33 @@ class RotorApp:
         except OSError:
             if not self.save_error:self.log_message('settings_save_error');self.save_error=True
 
-    def edit_station(self, connection=False):
+    def qrz_status(self):
+        if self.qrz is None:
+            return 'qrz_not_configured'
+        return 'qrz_auth' if self.qrz_auth_failed else 'qrz_configured'
+
+    def edit_station(self, section=None):
         if self.settings_open:
+            if section and not self.map_panel.picker:
+                self.station_panel.select_section(section)
+                self.station_panel.focus_section()
             return
         self.stop()
         self.saving_preset = False
         self.lookup_id += 1
-        self.station_panel.load(self.map_panel.station,self.map_panel.opening,self.map_settings,connection)
+        self.station_panel.load(self.map_panel.station, self.map_panel.opening, self.map_settings,
+                                section=section, qrz_user=self.qrz.username if self.qrz else '',
+                                qrz_status=self.qrz_status())
         self.settings_open=True
         self.map_panel.grid_remove();self.station_panel.grid()
-        (self.station_panel.port_combo if connection else self.station_panel.name_entry).focus_set()
+        self.station_panel.focus_section()
         self._update_enabled()
 
     def close_station(self):
         if self.map_panel.picker:
             self.map_panel.finish_picker()
         self.settings_open=False
+        self.station_panel.qrz_password.set('')
         self.station_panel.grid_remove();self.map_panel.grid()
         self.map_panel.invalidate(True);self._update_enabled()
 
@@ -820,11 +803,16 @@ class RotorApp:
         self.station_panel.grid()
         self.station_panel.lat_entry.focus_set()
 
-    def apply_station_settings(self,station,opening,options):
+    def apply_station_settings(self,station,opening,options,credentials):
         changed = options['serial_config'] != self.map_settings['serial_config']
         self.map_settings.update(options)
         if changed and not self.simulate:
             self.disconnect('disconnected')
+        if credentials is not None:
+            username, password = credentials
+            self.qrz = QrzClient(username, password) if username else None
+            self.qrz_auth_failed = False
+            self.set_lookup_status('')
         self.configure_n1mm()
         self.map_panel.set_opening(opening)
         self.apply_station(station);self.close_station();self.save_settings()
@@ -867,7 +855,7 @@ class RotorApp:
 
     def calculate_grid(self,*,silent=False):
         if self.map_panel.station is None:
-            if not silent:self.edit_station()
+            if not silent:self.edit_station(section='station')
             return None
         try:
             grid=canonical_locator(self.grid_destination.get())
@@ -915,17 +903,16 @@ class RotorApp:
         if self.settings_open or self.lookup_busy:
             return 'break'
         if self.map_panel.station is None:
-            self.edit_station()
+            self.edit_station(section='station')
             return 'break'
         try:
             call = normalize_callsign(self.callsign.get())
         except ValueError as exc:
             self.set_lookup_status(str(exc))
             return 'break'
-        if self.qrz is None:
-            self.qrz = QrzLogin(self.root, self.t).result
-            if self.qrz is None:
-                return 'break'
+        if self.qrz is None or self.qrz_auth_failed:
+            self.edit_station(section='qrz')
+            return 'break'
         self.callsign.set(call)
         self.grid_destination.set('')
         request_id, client = self.lookup_id, self.qrz
@@ -937,9 +924,9 @@ class RotorApp:
             try:
                 target = client.find(call)
             except ValueError as exc:
-                self.lookup_results.put((request_id, None, str(exc)))
+                self.lookup_results.put((request_id, client, None, str(exc)))
             else:
-                self.lookup_results.put((request_id, target, ''))
+                self.lookup_results.put((request_id, client, target, ''))
 
         threading.Thread(target=lookup, daemon=True).start()
         return 'break'
@@ -948,16 +935,19 @@ class RotorApp:
         if not self.lookup_busy:
             return
         try:
-            request_id, target, error = self.lookup_results.get_nowait()
+            request_id, client, target, error = self.lookup_results.get_nowait()
         except queue.Empty:
             return
         self.lookup_busy = False
-        if error == 'qrz_auth':
-            self.qrz = None
-        if request_id == self.lookup_id and not self.settings_open:
-            self.set_lookup_status(error)
-            if target and self.preview_target(point=(target.lat,target.lon),label=target.call) is not None:
-                self.map_panel.fit_target()
+        if client is self.qrz:
+            if error == 'qrz_auth':
+                self.qrz_auth_failed = True
+                if self.settings_open:
+                    self.station_panel.set_qrz_status(self.qrz_status())
+            if request_id == self.lookup_id and not self.settings_open:
+                self.set_lookup_status(error)
+                if target and self.preview_target(point=(target.lat,target.lon),label=target.call) is not None:
+                    self.map_panel.fit_target()
         self._update_enabled()
 
     def render_presets(self, allow):
@@ -1036,7 +1026,7 @@ class RotorApp:
             if not config.port or config.port not in self.available_ports():
                 self.connection_state = 'port_unavailable' if config.port else 'select_port'
                 self._render_connection()
-                self.edit_station(connection=True)
+                self.edit_station(section='connection')
                 return
         self.last_state=None;self.last_logged=self.last_error=None
         self.ready=False;self.speed_level=self.pending_speed=None
