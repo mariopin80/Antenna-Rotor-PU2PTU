@@ -143,7 +143,7 @@ class GsTransportTests(unittest.TestCase):
                 master, slave = pty.openpty()
                 finished = threading.Event()
                 commands = []
-                link = pc.Gs232Link(os.ttyname(slave), 9600, protocol)
+                link = pc.ControllerLink(os.ttyname(slave), 9600, protocol)
 
                 def controller():
                     frame = b''

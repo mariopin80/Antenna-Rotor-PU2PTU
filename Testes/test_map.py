@@ -3,11 +3,12 @@ import math
 from pathlib import Path
 import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'Windows'))
-from rotor_geo import *
+from rotor_geo import (MapView, Station, bearing_distance, canonical_locator, cone_polygon,
+                       destination, fit_view, fit_zoom, geodesic_path, locator_center,
+                       long_geodesic_path, screen_point, world_latlon, world_pixel)
 from rotor_map import SettingsStore, TileStore, USER_AGENT, CACHE_SECONDS
 from PIL import Image
 
@@ -183,7 +184,6 @@ class StorageTests(unittest.TestCase):
             finally:tiles.close()
 
     def test_tile_http_identity_and_conditional(self):
-        from io import BytesIO
         with tempfile.TemporaryDirectory() as f:
             tiles=TileStore(f)
             try:

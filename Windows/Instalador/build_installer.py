@@ -6,6 +6,7 @@ baixados para CPython 3.12/Windows x64, nunca copiados do Python de Linux.
 from __future__ import annotations
 
 import argparse
+from configparser import ConfigParser
 import hashlib
 import json
 import os
@@ -19,7 +20,7 @@ from brand_runtime import brand_runtime
 HERE = Path(__file__).resolve().parent
 WINDOWS = HERE.parent
 PYTHON_VERSION = "3.12.10"
-EMBED = "python-3.12.10-embed-amd64.zip"
+EMBED = f"python-{PYTHON_VERSION}-embed-amd64.zip"
 PINNED = {
     EMBED: "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
     "tcltk.msi": "55c96ffad69b1c834aa52e11b9ce41637a178ba6ad6607e83956044834276e2a",
@@ -81,6 +82,8 @@ def main() -> None:
         raise RuntimeError("Instale NSIS 3.09+ e adicione makensis ao PATH.")
     work = args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
+    config = ConfigParser()
+    config.read(HERE / 'installer.cfg', encoding='utf-8')
     cache = work / "downloads"
     cache.mkdir(exist_ok=True)
     base = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/"
@@ -105,17 +108,19 @@ def main() -> None:
     for name in ("installer.cfg", "rotor.nsi", "startup.py", "CREDITOS.txt", "LICENSE_PYSERIAL.txt"):
         shutil.copy2(HERE / name, stage / name)
     shutil.copy2(WINDOWS / "assets" / "rotor_icon.ico", stage / "rotor_icon.ico")
-    shutil.copy2(WINDOWS.parent / "LEIA_PRIMEIRO.md", stage / "LEIA_PRIMEIRO.md")
+    for name in ("LEIA_PRIMEIRO.md", "PROTOCOLO.md"):
+        shutil.copy2(WINDOWS.parent / name, stage / name)
     shutil.copytree(tk / "tcl", stage / "lib")
     (stage / "wheels").mkdir()
     for wheel in wheel_files:
         shutil.copy2(wheel, stage / "wheels" / wheel.name)
     pkgs = stage / "pynsist_pkgs"
     pkgs.mkdir()
-    for name in ("rotor_pc.py", "rotor_geo.py", "rotor_map.py", "rotor_windows.py", "rotor_i18n.py",
-                 "rotor_gs232.py", "rotor_network.py"):
-        shutil.copy2(WINDOWS / name, pkgs / name)
-    shutil.copy2(HERE / "rotor_sim.py", pkgs / "rotor_sim.py")
+    for name in config['Include']['packages'].split():
+        if name in ('tkinter', '_tkinter'):
+            continue
+        source = (HERE if name == 'rotor_sim' else WINDOWS) / f'{name}.py'
+        shutil.copy2(source, pkgs / source.name)
     shutil.copytree(WINDOWS / "assets", pkgs / "assets")
     shutil.copytree(tk / "Lib" / "tkinter", pkgs / "tkinter",
                     ignore=shutil.ignore_patterns("__pycache__", "test"))
@@ -131,10 +136,10 @@ def main() -> None:
                    cwd=stage, env=env, check=True)
     brand_runtime(stage / "build/Python/pythonw.exe",
                   stage / "build/Python/Rotor_PU2PTU.exe",
-                  WINDOWS / "assets/rotor_icon.ico")
+                  WINDOWS / "assets/rotor_icon.ico", config["Application"]["version"])
     subprocess.run([shutil.which("makensis"), "build/installer.nsi"],
                    cwd=stage, env=env, check=True)
-    installer_name = "Rotor_PU2PTU_1.4.3_Setup_x64.exe"
+    installer_name = config["Build"]["installer_name"]
     dest = WINDOWS.parent.parent / installer_name
     shutil.copy2(stage / "build" / installer_name, dest)
     manifest = {

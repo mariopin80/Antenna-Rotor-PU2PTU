@@ -1,3 +1,17 @@
+# Validação — Windows 1.5.0 / Arduino 1.2 — 02/12/2026
+
+- 64 testes Python passaram com Tk e portas seriais virtuais em Linux. A consulta nativa `WM_GETICON` exige Windows.
+- O teste da interface verificou os cinco idiomas, Park e offset, seleção DXCC, comutação de rotas sem movimento, mudança de interface N1MM+ para todas as interfaces, recebimento de outro IPv4 de loopback e envio de posição na porta UDP 13010.
+- Os perfis DCU-1, DCU-1 (AI1), EasyComm II e SPID Rot1Prog rodaram com controladoras simuladas em portas seriais virtuais. A suíte verificou a codificação em todos os perfis novos, a validação de quadros e o encerramento por falta de resposta. Os perfis PU2PTU e GS-232A/B também passaram.
+- Gpredict 2.3 (build `c596101`) rastreou o AO-91 em passagem simulada pelo **Time Controller**, com o rotor em simulação no TCP 4533. O cliente leu o azimute simulado e os 12° configurados de elevação fixa enquanto comandava azimute com elevações variáveis. Atualizações abaixo da tolerância não repetiram a partida.
+- WSJT-X 2.7.0 enviou o destino selecionado ao Rotor em UDP 2237. O indicativo e o grid apareceram na prévia e o motor simulado permaneceu parado até confirmação.
+- A suíte TCP cobriu fragmentação, lotes de comandos, respostas inválidas, arbitragem entre clientes, parada local, desconexão, perda de atualizações e falhas. Os 25 cenários de firmware também passaram.
+- O instalador Windows x64 passou por extração, comparação com os fontes, inspeção das versões PE e dos ícones, conferência do runtime, validação dos dois launchers e SHA-256. O resultado está em [BUILD_MANIFEST.json](Windows/Instalador/BUILD_MANIFEST.json).
+- A revisão removeu imports e traduções sem referências, reaproveitou a fila serial e centralizou a versão dos recursos PE do instalador. O firmware 1.2 e os sketches históricos foram revisados junto aos testes e suas versões foram preservadas.
+- Permanecem pendentes a execução do instalador no Windows, o teste do N1MM+ a partir de outro PC físico e a bancada com controladoras reais.
+
+---
+
 # Validação — Windows 1.4.3 / Arduino 1.2 — 02/12/2026
 
 - 55 testes Python passaram em Linux com Tk e simulação. O teste de ícones com `WM_GETICON` exige Windows.

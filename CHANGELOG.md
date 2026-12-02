@@ -2,6 +2,19 @@
 
 As versões do aplicativo Windows e do firmware são independentes.
 
+## Windows 1.5.0 / firmware 1.2 — 02/12/2026
+
+- Recepção N1MM+ por IPv4 local ou LAN, indicação do último comando e retorno opcional de posição. #36
+- Perfis DCU-1, DCU-1 (AI1), EasyComm II e SPID Rot1Prog. #37
+- Prefixos e entidades DXCC consultáveis offline com coordenadas de referência. #38
+- Antena bidirecional, seleção do menor giro viável e dois feixes no mapa. #39
+- Prévia do destino informado pelo WSJT-X com confirmação de apontamento. #40
+- Estacionamento configurável com ação dedicada no painel. #41
+- Offset entre a referência mecânica e o azimute da antena. #42
+- Servidor Hamlib rotctld para rastreamento em azimute com Gpredict. #43
+- Alternância SP/LP na prévia do destino, com percurso selecionado em destaque. #44
+- Limpeza de imports, textos abandonados e código duplicado de controle serial e empacotamento.
+
 ## Windows 1.4.3 / firmware 1.2 — 02/12/2026
 
 - Validação nativa dos certificados HTTPS do QRZ.com no Windows.

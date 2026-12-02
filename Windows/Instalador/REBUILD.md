@@ -1,6 +1,6 @@
-# Recriar o instalador Windows x64 1.4.3
+# Recriar o instalador Windows x64 1.5.0
 
-Use o instalador `Rotor_PU2PTU_1.4.3_Setup_x64.exe`. Ele inclui o runtime e as dependências.
+Use o instalador `Rotor_PU2PTU_1.5.0_Setup_x64.exe`. Ele inclui o runtime e as dependências.
 
 ## Windows
 

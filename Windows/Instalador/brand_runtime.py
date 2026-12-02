@@ -24,15 +24,17 @@ def _join(blocks):
     return b"".join(b+bytes(-len(b) % 4) for b in blocks)
 
 
-def _version_resource() -> bytes:
+def _version_resource(version: str) -> bytes:
+    major, minor, patch = (int(part) for part in version.split('.'))
+    ms, ls = (major << 16) | minor, patch << 16
     strings = {
         "CompanyName": "Mario Pin - PU2PTU",
         "FileDescription": "Rotor PU2PTU",
-        "FileVersion": "1.4.3.0",
+        "FileVersion": f"{version}.0",
         "InternalName": "RotorPU2PTU",
         "OriginalFilename": "Rotor_PU2PTU.exe",
         "ProductName": "Rotor PU2PTU",
-        "ProductVersion": "1.4.3",
+        "ProductVersion": version,
         "LegalCopyright": "Aplicativo: Mario Pin - PU2PTU. Runtime CPython: Python Software Foundation e demais titulares; ver Python/LICENSE.txt.",
         "Comments": "Host CPython 3.12.10 com recursos visuais do Rotor. Copia modificada; pythonw.exe original preservado.",
     }
@@ -42,8 +44,7 @@ def _version_resource() -> bytes:
     strinfo = _block("StringFileInfo", children=table, text=True)
     translation = _block("Translation", struct.pack("<HH", 0x0409, 1200))
     varinfo = _block("VarFileInfo", children=translation, text=True)
-    fixed = struct.pack("<13I", 0xFEEF04BD, 0x10000, 0x10004, 0x30000,
-                        0x10004, 0x30000, 0x3F, 0, 0x40004, 1, 0, 0, 0)
+    fixed = struct.pack("<13I", 0xFEEF04BD, 0x10000, ms, ls, ms, ls, 0x3F, 0, 0x40004, 1, 0, 0, 0)
     return _block("VS_VERSION_INFO", fixed, _join([strinfo, varinfo]))
 
 
@@ -55,7 +56,7 @@ def _resource(name: int, data: bytes, language=0):
     return directory
 
 
-def brand_runtime(original: Path, output: Path, ico: Path) -> None:
+def brand_runtime(original: Path, output: Path, ico: Path, version: str) -> None:
     binary = lief.PE.parse(original)
     if binary is None or not binary.has_resources:
         raise RuntimeError("Runtime Windows invalido")
@@ -77,7 +78,7 @@ def brand_runtime(original: Path, output: Path, ico: Path) -> None:
     group_dir = lief.PE.ResourceDirectory(14)
     group_dir.add_child(_resource(1, group_data))
     version_dir = lief.PE.ResourceDirectory(16)
-    version_dir.add_child(_resource(1, _version_resource(), 0x0409))
+    version_dir.add_child(_resource(1, _version_resource(version), 0x0409))
     tree.add_child(icon_dir)
     tree.add_child(group_dir)
     tree.add_child(version_dir)
