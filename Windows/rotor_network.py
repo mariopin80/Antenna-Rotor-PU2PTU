@@ -1,20 +1,28 @@
 """Mensagens do N1MM+ e consulta da localização de estações no QRZ.com."""
 from dataclasses import dataclass
 from http.client import HTTPException
+from ipaddress import IPv4Address
 import re
 import socket
 import ssl
+import struct
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
-from rotor_geo import locator_center, number
+from rotor_geo import canonical_locator, locator_center, number
+from rotor_pointing import angular_difference
 
+LOCALHOST = '127.0.0.1'
 N1MM_PORT = 12040
+N1MM_FEEDBACK_PORT = 13010
+WSJTX_PORT = 2237
+WSJTX_MAGIC = 0xADBCCBDA
+WSJTX_TIMEOUT = 45
 QRZ_URL = 'https://xmldata.qrz.com/xml/current/'
-QRZ_AGENT = 'RotorPU2PTU/1.4.3'
+QRZ_AGENT = 'RotorPU2PTU/1.5.0'
 QRZ_TIMEOUT = 15
 QRZ_TEST_CALL = 'AA7BQ'  # Indicativo de exemplo da especificação XML do QRZ.com.
 
@@ -22,6 +30,8 @@ QRZ_TEST_CALL = 'AA7BQ'  # Indicativo de exemplo da especificação XML do QRZ.c
 @dataclass(frozen=True)
 class N1mmCommand:
     heading: float | None  # None representa um comando de parada válido.
+    bidirectional: bool = False
+    name: str = ''
 
 
 def n1mm_command(packet, rotor_name=''):
@@ -35,15 +45,17 @@ def n1mm_command(packet, rotor_name=''):
         return None
     stop = root.find('stop')
     command = stop if stop is not None else root
-    if rotor_name and command.findtext('rotor', '').strip().casefold() != rotor_name.casefold():
+    name = command.findtext('rotor', '').strip()
+    if rotor_name and name.casefold() != rotor_name.casefold():
         return None
     if stop is not None:
-        return N1mmCommand(None)
+        return N1mmCommand(None, name=name)
     try:
         heading = number(command.findtext('goazi'), 0, 450, 'Azimute')
     except ValueError:
         return None
-    return N1mmCommand(heading if heading <= 360 else heading % 360)
+    flag = command.findtext('bidirectional', '').strip().casefold() in ('1', '-1', 'true')
+    return N1mmCommand(heading if heading <= 360 else heading % 360, flag, name)
 
 
 def parse_udp_port(value):
@@ -55,12 +67,20 @@ def parse_udp_port(value):
     raise ValueError('n1mm_invalid_port')
 
 
-def n1mm_socket(port=N1MM_PORT):
+def parse_ipv4(value):
+    try:
+        return str(IPv4Address(str(value).strip()))
+    except ValueError as exc:
+        raise ValueError('invalid_ipv4') from exc
+
+
+def n1mm_socket(port=N1MM_PORT, host=LOCALHOST):
     listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        listener.bind(('127.0.0.1', port))
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        listener.bind((host, port))
         listener.setblocking(False)
     except OSError:
         listener.close()
@@ -68,8 +88,77 @@ def n1mm_socket(port=N1MM_PORT):
     return listener
 
 
+def n1mm_feedback(name, azimuth):
+    if name and not any(c in name for c in '@\r\n'):
+        return f'{name}@{azimuth:.1f}'.encode('utf-8')
+    return None
+
+
 def inside_beam(heading, target, opening):
-    return abs((target - heading + 180) % 360 - 180) <= opening / 2
+    return angular_difference(heading, target) <= opening / 2
+
+
+@dataclass(frozen=True)
+class WsjtxMessage:
+    kind: int
+    instance: str
+    call: str = ''
+    grid: str = ''
+
+
+class WsjtxReader:
+    def __init__(self, data):
+        self.data = data
+        self.offset = 0
+
+    def take(self, length):
+        end = self.offset + length
+        if end > len(self.data):
+            raise ValueError
+        result = self.data[self.offset:end]
+        self.offset = end
+        return result
+
+    def text(self):
+        size, = struct.unpack('>I', self.take(4))
+        return '' if size == 0xFFFFFFFF else self.take(size).decode('utf-8')
+
+
+def wsjtx_message(packet):
+    if not 16 <= len(packet) <= 4096:
+        return None
+    reader = WsjtxReader(packet)
+    magic, schema, kind = struct.unpack('>III', reader.take(12))
+    if magic != WSJTX_MAGIC or schema not in (2, 3) or kind not in (0, 1, 6):
+        return None
+    try:
+        instance = reader.text()
+        if not instance or len(instance) > 128:
+            return None
+        if kind != 1:
+            return WsjtxMessage(kind, instance)
+        reader.take(8)  # Frequência.
+        reader.text()  # Modo.
+        call = reader.text()
+        reader.text()  # Relatório.
+        reader.text()  # Modo TX.
+        if any(flag not in (0, 1) for flag in reader.take(3)):
+            return None
+        reader.take(8)  # Deslocamentos RX/TX.
+        reader.text()  # Indicativo local.
+        reader.text()  # Grid local.
+        grid = reader.text()
+    except ValueError:
+        return None
+    try:
+        grid = canonical_locator(grid) if len(grid) >= 4 else ''
+    except ValueError:
+        grid = ''
+    try:
+        call = normalize_callsign(call)
+    except ValueError:
+        call = ''
+    return WsjtxMessage(kind, instance, call, grid)
 
 
 def normalize_callsign(value):

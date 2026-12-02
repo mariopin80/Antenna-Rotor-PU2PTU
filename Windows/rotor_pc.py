@@ -1,4 +1,4 @@
-"""Rotor PU2PTU 1.4.3. Python 3.11+ / Tk / pySerial 3.5.
+"""Rotor PU2PTU 1.5.0. Python 3.11+ / Tk / pySerial 3.5.
 Controle de movimento no Arduino; Windows envia comandos e acompanha estado.
 Execute --simular para experimentar sem hardware. Nao substitui ensaio real.
 """
@@ -9,8 +9,6 @@ from collections import deque
 from dataclasses import dataclass
 import math
 import queue
-import sys
-from pathlib import Path
 import threading
 import time
 import tkinter as tk
@@ -24,32 +22,30 @@ except ImportError:
     list_ports = None
 
 from rotor_windows import configure_process, configure_window
-from rotor_geo import MAX_LAT, MAX_LOCATOR_LENGTH, canonical_locator, number, parse_angle
-from rotor_gs232 import parse_gs_position
-from rotor_map import PRESET_COUNT, SettingsStore, MapPanel, StationPanel
-from rotor_network import QrzClient, inside_beam, n1mm_command, n1mm_socket, normalize_callsign
+from rotor_geo import MAX_LAT, MAX_LOCATOR_LENGTH, canonical_locator, locator_center, number, parse_angle
+from rotor_dxcc import DxccCatalog
+from rotor_pointing import PU2PTU_TRAVEL, antenna_azimuth, mechanical_target
+from rotor_serial_profiles import PROFILES, SerialPositionReader
+from rotor_rotctld import (INVALID, NOT_READY, REJECTED, UNIMPLEMENTED, RotctldServer)
+from rotor_map import NETWORK_PORTS, PRESET_COUNT, SettingsStore, MapPanel, StationPanel
+from rotor_network import (N1MM_FEEDBACK_PORT, WSJTX_TIMEOUT, QrzClient, inside_beam,
+                           n1mm_command, n1mm_feedback, n1mm_socket, normalize_callsign, wsjtx_message)
 from rotor_i18n import Translator, LANGUAGES, TEXT, flag_image
 from PIL import ImageTk
 
 PWM_LEVELS = (70, 90, 110, 140, 175, 220)
 
-VERSION = "1.4.3"
+VERSION = "1.5.0"
 FIRMWARE_VERSION = "1.2"
 SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH = 260, 390
 SETTINGS_MAX_WIDTH, MAP_MIN_WIDTH = 760, 340
 INITIAL_SPEED_DEADLINE = 2.5
 INITIAL_SPEED_RETRY = .5
-MODES = {0: "Parado", 1: "Botões físicos", 2: "Manual pelo computador",
-         3: "Apontamento automático", 4: "Falha — pressione PARAR após corrigir", 5: "Configuração local"}
-REASONS = {0: "Parada pelo operador", 1: "Alvo atingido", 2: "Limite de curso",
-           3: "Comunicação interrompida", 4: "Leitura do sensor inválida",
-           5: "Sem mudança de posição por 8 s", 6: "Tempo de movimento excedido",
-           7: "Controle pelos botões físicos", 8: "Dois botões físicos pressionados", 9: "Configuração local"}
-ERRORS = {"LOCAL": "Os botões físicos têm o controle. Solte-os para usar o PC.",
-          "FAULT": "Falha no rotor. Corrija a causa e pressione PARAR.",
-          "ANGLE": "Ângulo inválido: use de 0° a 360°.",
-          "COMMAND": "Comando não reconhecido pelo firmware.",
-          "LINE": "Uma linha serial inválida foi descartada."}
+MODES = range(6)
+REASONS = range(10)
+TRACKING_COMMAND_INTERVAL = .55
+TRACKING_TRAFFIC_TIMEOUT = 6
+TRACKING_TARGET_TIMEOUT = 60
 DIRECTIONS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S",
               "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
 BG = "#111820"
@@ -128,15 +124,28 @@ class SerialLink:
                 self.pending.append((time.monotonic(), command))
             elif self.verified and not self.quit.is_set():
                 # Evita acumular renovações redundantes em uma conexão lenta.
-                if command == "PING" or command.startswith("JOG,"):
-                    self.pending = deque((t, c) for t, c in self.pending
-                                         if c != command)
+                if command.startswith('MOVE,'):
+                    self.pending = deque((t, c) for t, c in self.pending if not c.startswith('MOVE,'))
+                elif command == 'PING' or command.startswith('JOG,'):
+                    self.pending = deque((t, c) for t, c in self.pending if c != command)
                 if len(self.pending) >= 16:
                     self.pending.clear()
                     self.pending.append((time.monotonic(), "STOP"))
                     self.quit.set()
-                else:
-                    self.pending.append((time.monotonic(), command))
+                    return False
+                self.pending.append((time.monotonic(), command))
+            else:
+                return False
+        return True
+
+    def next_command(self):
+        with self.lock:
+            return self.pending.popleft() if self.pending else None
+
+    def discard_motion(self):
+        with self.lock:
+            self.pending = deque((t, command) for t, command in self.pending
+                                 if not command.startswith(('MOVE,', 'JOG,')))
 
     def close(self):
         self.send("STOP")
@@ -181,11 +190,9 @@ class SerialLink:
                         if now >= next_speed_query:
                             write("SPEED?")
                             next_speed_query = now + INITIAL_SPEED_RETRY
-                with self.lock:
-                    commands = list(self.pending)
-                    self.pending.clear()
-                for sent_at, command in commands:
-                    if command == "STOP" or time.monotonic() - sent_at < 0.30:
+                while item := self.next_command():
+                    sent_at, command = item
+                    if command == "STOP" or time.monotonic() - sent_at < .30:
                         write(command)
                 data = connection.read(min(max(connection.in_waiting, 1), 256))
                 for byte in data:
@@ -195,7 +202,7 @@ class SerialLink:
                             if line.startswith("BOOT,") and self.verified:
                                 raise RuntimeError("board_reset")
                             elif line.startswith("ROTOR,"):
-                                if line != "ROTOR,2,1.2":
+                                if line != f"ROTOR,2,{FIRMWARE_VERSION}":
                                     raise RuntimeError("firmware_incompatible")
                                 if not self.verified:
                                     self.verified = True
@@ -243,85 +250,73 @@ class SerialLink:
             self._event("closed")
 
 
-class Gs232Link(SerialLink):
-    """Consulta C e traduz apontamento, giro e parada para uma controladora Yaesu."""
+class ControllerLink(SerialLink):
+    """Mantém telemetria e temporizadores para perfis de terceiros."""
 
     def __init__(self, port, baud, protocol):
         self.protocol = protocol
+        self.profile = PROFILES[protocol]
         super().__init__(port, baud)
 
     def _worker(self):
         connection = None
+        profile = self.profile
         try:
             if serial is None:
                 raise RuntimeError('serial_missing')
-            connection = serial.Serial(self.port, self.baud, timeout=.03, write_timeout=.15)
+            connection = serial.Serial(self.port, self.baud, timeout=.03, write_timeout=.25)
+            self.verified = profile.query is None
             self._event('opened')
+            reader = SerialPositionReader(self.protocol)
 
-            def write(command):
-                data = (command + '\r').encode('ascii')
+            def write(data):
                 if connection.write(data) != len(data):
                     raise RuntimeError('serial_partial')
 
             last_reply = time.monotonic()
-            next_poll = 0.0
+            next_poll = last_control = 0.0
             motion = None
-            last_control = 0.0
-            frame = bytearray()
-            overflow = False
             while not self.quit.is_set():
                 now = time.monotonic()
-                if now - last_reply > (1.0 if self.verified else 3.0):
+                if profile.query and now - last_reply > (1.0 if self.verified else 3.0):
                     raise RuntimeError('telemetry_missing' if self.verified else 'gs_no_position')
-                if now >= next_poll:
-                    write('C')
-                    next_poll = now + .25
-                with self.lock:
-                    commands = list(self.pending)
-                    self.pending.clear()
-                for sent_at, command in commands:
+                while item := self.next_command():
+                    sent_at, command = item
                     if not self.verified or (command != 'STOP' and now - sent_at >= .30):
                         continue
                     if command == 'STOP':
-                        write('S')
+                        write(profile.stop)
                         motion = None
                     elif command.startswith('MOVE,'):
-                        angle = parse_angle(command[5:])
-                        write(f'M{math.floor(angle + .5):03d}')
+                        write(profile.move(float(command[5:])))
                         motion, last_control = 'auto', sent_at
-                    elif command in ('JOG,L', 'JOG,R'):
+                        next_poll = max(next_poll, now + profile.move_spacing)
+                    elif profile.jog and command in ('JOG,L', 'JOG,R'):
                         if motion != command:
-                            write(command[-1])
+                            write(profile.jog[command == 'JOG,R'])
                         motion, last_control = command, sent_at
                     elif command == 'PING' and motion == 'auto':
                         last_control = sent_at
                 if motion and now - last_control > (.85 if motion == 'auto' else .55):
-                    write('S')
+                    write(profile.stop)
                     motion = None
-                for byte in connection.read(min(max(connection.in_waiting, 1), 256)):
-                    if byte in (10, 13):
-                        state = parse_gs_position(frame.decode('ascii', 'replace'), self.protocol)
-                        if state is not None and not overflow:
-                            if not self.verified:
-                                write('S')
-                                self.verified = True
-                            last_reply = time.monotonic()
-                            self._event('status', state)
-                        frame.clear()
-                        overflow = False
-                    elif not overflow:
-                        if len(frame) < 48:
-                            frame.append(byte)
-                        else:
-                            overflow = True
-                            frame.clear()
+                if profile.query and now >= next_poll:
+                    write(profile.query)
+                    next_poll = now + profile.poll_interval
+                data = connection.read(min(max(connection.in_waiting, 1), 256))
+                for state in reader.feed(data):
+                    if not self.verified:
+                        write(profile.stop)
+                        self.verified = True
+                    last_reply = time.monotonic()
+                    self._event('status', state)
         except (OSError, ValueError, RuntimeError) as exc:
             self._event('error', str(exc))
         finally:
             if connection is not None:
                 if self.verified:
                     try:
-                        connection.write(b'S\r')
+                        connection.write(profile.stop)
                     except (OSError, ValueError):
                         pass
                 try:
@@ -386,9 +381,7 @@ class DemoLink:
             self.last_jog = self.last_ping = now
         elif command.startswith("MOVE,"):
             az = parse_angle(command[5:]) % 360
-            candidates = [az + 360*k for k in (-1, 0, 1)
-                          if -4.09 <= az + 360*k <= 364.09]
-            self.target = min(candidates, key=lambda p: abs(p - self.position))
+            self.target = mechanical_target(az, 0, PU2PTU_TRAVEL, self.position)
             self.direction = 1 if self.target >= self.position else -1
             self.mode = 3
             self.reason = 0
@@ -442,7 +435,6 @@ class RotorApp:
         self.settings_store = SettingsStore(settings_dir)
         self.map_settings = self.settings_store.load()
         self.t = Translator(self.map_settings['language'])
-        self.tile_store = tile_store
         self.save_timer = None
         self.save_error = self.closing = False
         self.link = None
@@ -457,7 +449,17 @@ class RotorApp:
         self.connection_state = 'disconnected'
         self.connection_error = None
         self.settings_open = False
-        self.n1mm = None
+        self.n1mm = self.wsjtx = self.rotctld = None
+        self.listener_addresses = {}
+        self.n1mm_last = None
+        self.n1mm_feedback_at = 0.0
+        self.wsjtx_last = None
+        self.wsjtx_selection = None
+        self.tracking_owner = self.tracking_request = self.tracking_last_target = None
+        self.tracking_paused = False
+        self.tracking_activity = self.tracking_update = self.tracking_sent = 0.0
+        self.local_motion_target = None
+        self.local_motion_deadline = 0.0
         self.beam_notice = None
         self.saving_preset = False
         self.qrz = None
@@ -465,7 +467,7 @@ class RotorApp:
         self.lookup_results = queue.Queue()
         self.lookup_id = 0
         self.lookup_busy = False
-        self.lookup_is_test = False
+        self.lookup_source = ''
         self.lookup_status = ''
         self.localized = []
         self.log_entries = deque(maxlen=100)
@@ -479,27 +481,44 @@ class RotorApp:
         self.speed_value, self.speed_hint = tk.StringVar(), tk.StringVar()
         self.grid_destination = tk.StringVar(value=self.map_settings['target_grid'])
         self.grid_result = tk.StringVar()
-        self.callsign = tk.StringVar(value=self.map_settings['target_label'])
+        self.callsign = tk.StringVar(value=self.map_settings['target_label']
+                                     if self.map_settings['target_source'] in ('', 'qrz') else '')
         self.lookup_text = tk.StringVar()
+        self.integration_text = tk.StringVar()
+        self.dxcc_query, self.dxcc_text = tk.StringVar(), tk.StringVar()
+        self.dxcc_error = ''
+        try:
+            self.dxcc = DxccCatalog(self.settings_store.folder / 'cty.csv')
+        except (ValueError, OSError):
+            self.dxcc = None
         root.configure(bg=BG)
         root.geometry('1280x840'); root.minsize(980,720)
         root.protocol('WM_DELETE_WINDOW', self.close)
-        self._build()
+        self._build(tile_store)
         self.render_pointing_modes()
         self.angle.trace_add('write', lambda *_: self._update_enabled())
         self.grid_destination.trace_add('write', self.grid_edited)
         self.callsign.trace_add('write', self.callsign_edited)
-        self.set_window_icon()
+        self.dxcc_query.trace_add('write', self.dxcc_edited)
+        self.dxcc_edited()
+        if self.dxcc is None:
+            self.dxcc_error = 'dxcc_unavailable'
+        configure_window(root)
         self.refresh_language()
         if self.grid_destination.get() and self.map_panel.station:
             self.calculate_grid(silent=True)
         elif self.map_settings['target_point'] and self.map_panel.station:
-            self.preview_target(point=self.map_settings['target_point'], label=self.callsign.get())
-        try:
-            self.configure_n1mm(self.map_settings)
-        except OSError:
-            pass
+            self.preview_target(point=self.map_settings['target_point'], label=self.map_settings['target_label'],
+                                source=self.map_settings['target_source'])
+        for name in NETWORK_PORTS:
+            endpoint = self.network_endpoint(name, self.map_settings)
+            if endpoint:
+                try:
+                    self.open_listener(name, endpoint)
+                except OSError:
+                    pass
         self._render_connection()
+        self.render_integrations()
         root.bind_all('<Escape>', self.stop)
         root.bind('<KeyPress-Left>', lambda e:self.key_start(e,-1))
         root.bind('<KeyPress-Right>', lambda e:self.key_start(e,1))
@@ -526,7 +545,7 @@ class RotorApp:
         if key in TEXT:self.localized.append((widget,key))
         return widget
 
-    def _build(self):
+    def _build(self, tile_store):
         self.root.columnconfigure(0,weight=1);self.root.rowconfigure(0,weight=1)
         self.body = tk.PanedWindow(self.root, orient='horizontal', bg='#314350', bd=0,
                                    sashwidth=7, sashrelief='flat', opaqueresize=True)
@@ -548,7 +567,7 @@ class RotorApp:
         self.right_host=tk.Frame(self.body,bg=BG)
         self.right_host.columnconfigure(0,weight=1);self.right_host.rowconfigure(0,weight=1)
         self.map_panel=MapPanel(self.right_host,self.font_family,self.map_settings,self.map_changed,
-                        self.edit_station,self.select_map_target,tile_store=self.tile_store,translator=self.t)
+                        self.edit_station,self.select_map_target,tile_store=tile_store,translator=self.t)
         self.map_panel.grid(row=0,column=0,sticky='nsew')
         self.station_panel=StationPanel(self.right_host,self.font_family,self.t,
                                       self.apply_station_settings,self.close_station,
@@ -597,6 +616,14 @@ class RotorApp:
         self.body.bind('<Configure>', self._limit_sidebar)
         self.body.bind('<ButtonRelease-1>', lambda event: self.root.after_idle(self.save_sidebar_width), add='+')
         header.bind('<Configure>', self._resize_left)
+        self.integration_panel = tk.Frame(frame, bg=BG)
+        self.integration_panel.pack(fill='x')
+        self._label(self.integration_panel, variable=self.integration_text, size=9, color=MUTED,
+                    anchor='w', wraplength=220, justify='left').pack(fill='x')
+        self.wsjtx_preview_button = self._button(self.integration_panel, 'wsjtx_preview',
+                                                 self.preview_wsjtx, wraplength=208)
+        self.rearm_button = self._button(self.integration_panel, 'tracking_rearm',
+                                         self.rearm_tracking, wraplength=208)
         self.speed_panel=tk.Frame(frame,bg=BG)
         self.speed_panel.pack(fill='x')
         self._label(self.speed_panel,'max_speed',size=10,color=MUTED,anchor='w',wraplength=208).pack(fill='x')
@@ -607,8 +634,10 @@ class RotorApp:
         self.pointing_panel = tk.Frame(frame, bg=BG)
         self.pointing_panel.pack(fill='x')
         self.pointing_panel.columnconfigure(0, weight=1)
+        self.park_button = self._button(frame, 'park', self.park, wraplength=208)
+        self.park_button.pack(fill='x', before=self.pointing_panel, pady=(3, 5))
         self.pointing_blocks = {}
-        for row, mode in enumerate(('angle', 'presets', 'grid', 'qrz')):
+        for row, mode in enumerate(('angle', 'presets', 'grid', 'qrz', 'dxcc')):
             block = tk.Frame(self.pointing_panel, bg=BG)
             block.grid(row=row, column=0, sticky='ew')
             self.pointing_blocks[mode] = block
@@ -659,11 +688,26 @@ class RotorApp:
         self.lookup_button.pack(side='right')
         self._label(qrz_block,variable=self.lookup_text,color='#ffd375',anchor='w',justify='left',
                     wraplength=208,size=9).pack(fill='x')
+        dxcc_block = self.pointing_blocks['dxcc']
+        self._label(dxcc_block, 'dxcc_query', color=MUTED, anchor='w', size=10,
+                    wraplength=208, justify='left').pack(fill='x', pady=(3, 2))
+        dxcc_row = tk.Frame(dxcc_block, bg=BG)
+        dxcc_row.pack(fill='x', pady=(2, 4))
+        self.dxcc_combo = ttk.Combobox(dxcc_row, textvariable=self.dxcc_query, width=13)
+        self.dxcc_combo.pack(side='left', fill='x', expand=True, padx=(0, 6))
+        self.dxcc_combo.bind('<Return>', self.preview_dxcc)
+        self.dxcc_combo.bind('<<ComboboxSelected>>', self.preview_dxcc)
+        self.dxcc_button = self._button(dxcc_row, 'calculate', self.preview_dxcc)
+        self.dxcc_button.pack(side='right')
+        self._label(dxcc_block, variable=self.dxcc_text, color='#ffd375', anchor='w',
+                    size=9, wraplength=208, justify='left').pack(fill='x')
         self.target_preview = tk.Frame(self.pointing_panel, bg=BG)
         self.target_preview.grid(row=len(self.pointing_blocks), column=0, sticky='ew')
         self._label(self.target_preview,variable=self.grid_result,color='#ffd375',anchor='w',justify='left',
                     wraplength=208,size=10).pack(fill='x',pady=(0,4))
         actions=tk.Frame(self.target_preview,bg=BG);actions.pack(fill='x',pady=(0,7))
+        self.path_button = self._button(actions, 'short_path', self.toggle_path, wraplength=240)
+        self.path_button.pack(fill='x', pady=(0, 3))
         self.grid_move_button=self._button(actions,'point_grid',self.move_grid,color='#23617a',wraplength=240)
         self.grid_move_button.pack(fill='x')
         self.clear_grid_button=self._button(actions,'clear',self.clear_grid)
@@ -726,7 +770,8 @@ class RotorApp:
                 if isinstance(child,(tk.Label, tk.Button)) and int(child.cget('wraplength')):
                     if int(child.cget('wraplength')) != available:
                         child.configure(wraplength=available)
-                wrap_labels(child, available)
+                if isinstance(child, tk.Frame):
+                    wrap_labels(child, available)
         wrap_labels(self.left_content, max(1, width - 24))
         wrap_labels(self.left_header, max(1, self.left_header.winfo_width() - 24))
         required=self.left_content.winfo_reqheight()
@@ -739,9 +784,6 @@ class RotorApp:
         if not self.closing:
             self.sidebar_width = min(self.sidebar_max_width, max(self.sidebar_min_width, self.left_panel.winfo_width()))
             self.map_changed()
-
-    def set_window_icon(self):
-        configure_window(self.root)
 
     def set_language(self,language):
         if language not in LANGUAGES:return
@@ -757,6 +799,8 @@ class RotorApp:
         self._render_speed()
         self.map_panel.refresh_language();self.station_panel.refresh_language()
         self._render_connection()
+        self.render_integrations()
+        self.dxcc_text.set(self.t(self.dxcc_error) if self.dxcc_error else '')
         self.lookup_text.set(self.t(self.lookup_status) if self.lookup_status else '')
         self._render_status();self._render_grid();self._render_log();self._update_enabled()
 
@@ -798,9 +842,12 @@ class RotorApp:
         self.save_timer=None
         values=dict(self.map_settings, **self.map_panel.values())
         target = self.map_panel.target
+        source = self.map_panel.target_source
+        if source == 'wsjtx':
+            target, source = None, ''
         values.update(target_grid=target[0] if target else '',
                       target_point=target[1:3] if target and not target[0] else None,
-                      target_label=self.map_panel.target_label,
+                      target_label=self.map_panel.target_label if target else '', target_source=source,
                       sidebar_width=self.sidebar_width, language=self.t.language)
         try:self.settings_store.save(values)
         except OSError:
@@ -856,11 +903,10 @@ class RotorApp:
         self.station_panel.grid()
         self.station_panel.lat_entry.focus_set()
 
-    def apply_station_settings(self,station,opening,options,credentials):
-        try:
-            self.configure_n1mm(options)
-        except OSError:
-            return False
+    def apply_station_settings(self, station, opening, options, credentials):
+        error = self.configure_network(options)
+        if error:
+            return error
         changed = options['serial_config'] != self.map_settings['serial_config']
         self.map_settings.update(options)
         if changed and not self.simulate:
@@ -870,55 +916,76 @@ class RotorApp:
             self.qrz = QrzClient(username, password) if username else None
             self.qrz_auth_failed = False
             self.set_lookup_status('')
-        self._render_connection()
-        self.render_pointing_modes()
+        self.map_panel.bidirectional = options['bidirectional']
+        self.map_panel.set_heading(self.current_azimuth())
         self.map_panel.set_opening(opening)
-        self.apply_station(station);self.close_station();self.save_settings()
-        return True
+        self.apply_station(station)
+        self.close_station()
+        self.render_pointing_modes()
+        self._render_connection()
+        self._render_status()
+        self.render_integrations()
+        self.save_settings()
+        return None
 
-    def apply_station(self,station):
+    def apply_station(self, station):
         previous_target = self.map_panel.target
-        label = self.map_panel.target_label
+        label, source, path = self.map_panel.target_label, self.map_panel.target_source, self.map_panel.path_index
         self.map_panel.set_station(station)
-        if self.grid_destination.get().strip():self.calculate_grid(silent=True)
-        elif previous_target and not previous_target[0]:
-            self.preview_target(point=previous_target[1:3], label=label)
-        else:self.target_error=None;self._render_grid()
+        if previous_target and source != 'grid':
+            self.preview_target(point=previous_target[1:3], label=label, source=source)
+        elif self.grid_destination.get().strip():
+            self.calculate_grid(silent=True)
+        else:
+            self.target_error = None
+        if previous_target and self.map_panel.target and self.map_panel.target[:3] == previous_target[:3]:
+            self.map_panel.select_path(path)
+        self._render_grid()
         self._update_enabled()
 
     def clear_grid(self):
         self.grid_destination.set('')
         self.callsign.set('')
+        self.dxcc_query.set('')
+        self.clear_target()
 
-    def grid_edited(self, *_):
-        self.lookup_id += 1
-        self.set_lookup_status('')
+    def clear_target(self):
         self.target_error = None
         self.map_panel.set_target()
         self._render_grid()
         self._update_enabled()
         self.map_changed()
 
+    def grid_edited(self, *_):
+        self.lookup_id += 1
+        self.set_lookup_status('')
+        self.clear_target()
+
     def render_pointing_modes(self):
         modes = self.map_settings['pointing_modes']
         for mode, block in self.pointing_blocks.items():
             (block.grid if modes[mode] else block.grid_remove)()
+        self._render_grid()
 
     def visible_target(self):
-        target = self.map_panel.target
-        if target:
-            source = 'grid' if target[0] else ('qrz' if self.map_panel.target_label else 'map')
-            if self.map_settings['pointing_modes'][source]:
-                return target
-        return None
+        source = self.map_panel.target_source
+        if source == 'wsjtx':
+            enabled = self.map_settings['wsjtx_enabled']
+        else:
+            enabled = self.map_settings['pointing_modes'].get(source)
+        return self.map_panel.target if enabled else None
 
     def _render_grid(self):
         modes = self.map_settings['pointing_modes']
         target = self.visible_target()
+        source = self.map_panel.target_source
         point_to_grid = bool(target[0]) if target else modes['grid']
         self.grid_move_button.configure(text=self.t('point_grid' if point_to_grid else 'point_map'))
+        self.path_button.configure(text=self.t('path_toggle', path=self.t(
+            'long_path' if self.map_panel.path_index else 'short_path')),
+                                   state='normal' if target and not self.settings_open else 'disabled')
         summary = ''
-        if self.target_error and modes[self.target_error[0]]:
+        if self.target_error and (modes.get(self.target_error[0]) or self.target_error[0] == 'wsjtx'):
             summary = self.t.error(self.target_error[1])
         elif target:
             grid, lat, lon, azimuth, distance = target
@@ -926,6 +993,8 @@ class RotorApp:
             summary = self.t(key, grid=grid, lat=lat, lon=lon, azimuth=azimuth, distance=distance)
             if self.map_panel.target_label:
                 summary = self.map_panel.target_label + '\n' + summary
+            if source == 'dxcc':
+                summary = self.t('dxcc_approximate') + '\n' + summary
         elif modes['grid'] or modes['map']:
             if not self.map_panel.station:
                 summary = self.t('grid_initial')
@@ -935,6 +1004,11 @@ class RotorApp:
                 summary = self.t('grid_only_prompt' if modes['grid'] else 'map_only_prompt')
         self.grid_result.set(summary)
         (self.target_preview.grid if summary else self.target_preview.grid_remove)()
+
+    def toggle_path(self):
+        if self.visible_target() and not self.settings_open:
+            self.map_panel.select_path(1 - self.map_panel.path_index)
+            self._render_grid()
 
     def calculate_grid(self,*,silent=False):
         if self.map_panel.station is None:
@@ -956,12 +1030,12 @@ class RotorApp:
             self.clear_grid()
             self.preview_target(point=(lat, lon))
 
-    def preview_target(self, *, grid=None, point=None, label=''):
+    def preview_target(self, *, grid=None, point=None, label='', source=''):
         self.target_error = None
         try:
-            target = self.map_panel.set_target(grid, point=point, label=label)
+            target = self.map_panel.set_target(grid, point=point, label=label, source=source)
         except ValueError as exc:
-            source = 'grid' if grid else ('qrz' if label else 'map')
+            source = source or ('grid' if grid else 'qrz' if label else 'map')
             self.target_error = (source, str(exc))
             target = None
         self._render_grid()
@@ -970,14 +1044,63 @@ class RotorApp:
         return target[3] if target else None
 
     def move_grid(self):
-        if self.grid_move_button.cget('state') == 'normal' and self.map_panel.target:
-            self.send_move(self.map_panel.target[3])
+        target = self.visible_target()
+        if target and self.grid_move_button.cget('state') == 'normal':
+            self.send_move(target[3], allow_reverse=False)
+
+    def dxcc_edited(self, *_):
+        if self.map_panel.target_source == 'dxcc':
+            self.clear_target()
+        self.dxcc_error = ''
+        self.dxcc_text.set('')
+        if self.dxcc is not None:
+            self.dxcc_combo.configure(values=[e.label for e in self.dxcc.search(self.dxcc_query.get())])
+
+    def preview_dxcc(self, event=None):
+        if self.settings_open or self.dxcc is None:
+            return 'break'
+        query = self.dxcc_query.get().strip()
+        if not query:
+            self.dxcc_combo.focus_set()
+            self.dxcc_combo.event_generate('<Down>')
+            return 'break'
+        entities = self.dxcc.search(query)
+        if len(entities) != 1:
+            self.dxcc_error = 'dxcc_ambiguous' if entities else 'dxcc_unknown'
+            self.dxcc_text.set(self.t(self.dxcc_error))
+            if entities:
+                self.dxcc_combo.focus_set()
+                self.dxcc_combo.event_generate('<Down>')
+            return 'break'
+        if self.map_panel.station is None:
+            self.edit_station(section='station')
+            return 'break'
+        entity = entities[0]
+        self.lookup_id += 1
+        if self.preview_target(point=entity.point, label=entity.label, source='dxcc') is not None:
+            self.map_panel.fit_target()
+        return 'break'
+
+    def preview_wsjtx(self):
+        if not self.wsjtx_selection or self.settings_open:
+            return
+        message = self.wsjtx_selection
+        if self.map_panel.station is None:
+            self.edit_station(section='station')
+            return
+        self.lookup_id += 1
+        if message.grid:
+            if self.preview_target(point=locator_center(message.grid), label=f'{message.call} {message.grid}'.strip(),
+                                   source='wsjtx') is not None:
+                self.map_panel.fit_target()
+        elif message.call and self.qrz and not (self.lookup_busy or self.qrz_auth_failed):
+            self.start_lookup(self.qrz, message.call, source='wsjtx')
 
     def callsign_edited(self, *_):
         self.lookup_id += 1
         self.set_lookup_status('')
-        if self.map_panel.target_label:
-            self.grid_edited()
+        if self.map_panel.target_source == 'qrz':
+            self.clear_target()
 
     def set_lookup_status(self, key):
         self.lookup_status = key
@@ -1019,10 +1142,10 @@ class RotorApp:
         panel.set_qrz_test_status('qrz_testing')
         self.start_lookup(client, None, account_test=True)
 
-    def start_lookup(self, client, call, *, account_test=False):
+    def start_lookup(self, client, call, *, account_test=False, source='qrz'):
         request_id = self.station_panel.qrz_revision if account_test else self.lookup_id
         self.lookup_busy = True
-        self.lookup_is_test = account_test
+        self.lookup_source = 'test' if account_test else source
         self._update_enabled()
 
         def lookup():
@@ -1043,8 +1166,8 @@ class RotorApp:
         except queue.Empty:
             return
         self.lookup_busy = False
-        account_test, self.lookup_is_test = self.lookup_is_test, False
-        if account_test:
+        source, self.lookup_source = self.lookup_source, ''
+        if source == 'test':
             if self.settings_open and request_id == self.station_panel.qrz_revision:
                 self.station_panel.set_qrz_test_status(error or 'qrz_test_ok')
         elif client is self.qrz:
@@ -1053,8 +1176,13 @@ class RotorApp:
                 if self.settings_open:
                     self.station_panel.set_qrz_status(self.qrz_status())
             if request_id == self.lookup_id and not self.settings_open:
-                self.set_lookup_status(error)
-                if target and self.preview_target(point=(target.lat,target.lon),label=target.call) is not None:
+                if source == 'qrz':
+                    self.set_lookup_status(error)
+                elif error:
+                    self.target_error = ('wsjtx', error)
+                    self._render_grid()
+                if target and self.preview_target(point=(target.lat, target.lon), label=target.call,
+                                                  source=source) is not None:
                     self.map_panel.fit_target()
         self._update_enabled()
 
@@ -1088,7 +1216,10 @@ class RotorApp:
             return
         presets = self.map_settings['presets']
         if self.saving_preset:
-            presets[index] = self.last_state.azimuth
+            azimuth = self.current_azimuth()
+            if azimuth is None:
+                return
+            presets[index] = azimuth
             self.saving_preset = False
             self.render_presets(True)
             self.save_settings()
@@ -1122,8 +1253,6 @@ class RotorApp:
             text = self.t(self.connection_state, port=config.port)
         if self.connection_error:
             text += '\n' + self.t.error(self.connection_error)
-        if self.map_settings['n1mm_enabled'] and self.n1mm is None:
-            text += '\n' + self.t('n1mm_unavailable', port=self.map_settings['n1mm_port'])
         self.connection_text.set(text)
 
     def toggle_connection(self):
@@ -1153,11 +1282,13 @@ class RotorApp:
         elif self.uses_pu2ptu():
             self.link=SerialLink(config.port,config.baud)
         else:
-            self.link=Gs232Link(config.port,config.baud,config.protocol)
+            self.link=ControllerLink(config.port, config.baud, config.protocol)
         self._render_status();self._render_speed()
         self._update_enabled()
 
     def disconnect(self,key,error=None):
+        self.release_tracking(pause=True)
+        self.local_motion_target = None
         if self.link:
             self.link.close()
             if isinstance(self.link, SerialLink):
@@ -1173,34 +1304,58 @@ class RotorApp:
         self.last_state=None;self.map_panel.set_heading(None)
         self._render_status();self._render_speed();self.draw_bar();self._update_enabled()
 
+    def serial_profile(self):
+        return PROFILES[self.map_settings['serial_config'].protocol] if not self.uses_pu2ptu() else None
+
+    def has_position_feedback(self):
+        profile = self.serial_profile()
+        return profile is None or profile.query is not None
+
+    def supports_jog(self):
+        profile = self.serial_profile()
+        return profile is None or profile.jog is not None
+
     def _refresh_ready(self):
-        valid=(self.link is not None and self.link.verified and self.last_state is not None
-               and (not self.uses_pu2ptu() or self.speed_level is not None))
+        valid = (self.link is not None and self.link.verified
+                 and (self.last_state is not None or not self.has_position_feedback())
+                 and (not self.uses_pu2ptu() or self.speed_level is not None))
         if valid and not self.ready:
-            self.ready=True;self.connection_state='connected'
+            self.ready = True
+            self.connection_state = 'connected'
             self._render_connection()
             self.log_message('connection_established')
 
     def can_move(self):
         state = self.last_state
-        return (self.link is not None and self.link.verified and self.ready and state is not None
-                and time.monotonic() - self.last_rx <= .8 and not self.settings_open and not self.pending_speed
+        return (self.link is not None and self.link.verified and self.ready
+                and not self.settings_open and not self.pending_speed
+                and (not self.has_position_feedback()
+                     or (state is not None and time.monotonic() - self.last_rx <= .8))
                 and (not isinstance(state, Status) or (state.mode not in (1, 4, 5) and state.reason != 8)))
 
+    def can_park(self):
+        return (self.can_move() and self.has_position_feedback()
+                and self.map_settings['park_azimuth'] is not None
+                and self.resolve_target(self.map_settings['park_azimuth'], allow_reverse=False) is not None)
+
     def _update_enabled(self):
-        connected=self.link is not None
-        allow=self.can_move()
+        connected = self.link is not None
+        allow = self.can_move()
         modes = self.map_settings['pointing_modes']
-        for widget in (self.left_button,self.right_button):
-            widget.configure(state='normal' if allow else 'disabled')
+        for widget in (self.left_button, self.right_button):
+            widget.configure(state='normal' if allow and self.supports_jog() else 'disabled')
         self.move_button.configure(state='normal' if allow and modes['angle'] and self.entered_angle() is not None else 'disabled')
-        self.grid_move_button.configure(state='normal' if allow and self.visible_target() else 'disabled')
+        target = self.visible_target()
+        self.grid_move_button.configure(state='normal' if allow and target else 'disabled')
+        self.path_button.configure(state='normal' if target and not self.settings_open else 'disabled')
+        self.park_button.configure(state='normal' if self.can_park() else 'disabled')
         self.calculate_button.configure(state='normal' if modes['grid'] and not self.settings_open else 'disabled')
         self.lookup_button.configure(state='normal' if modes['qrz'] and not (self.settings_open or self.lookup_busy) else 'disabled')
+        self.dxcc_button.configure(state='normal' if modes['dxcc'] and self.dxcc and not self.settings_open else 'disabled')
         self.station_panel.qrz_test_button.configure(state='disabled' if self.lookup_busy else 'normal')
         self.stop_button.configure(state='normal' if connected else 'disabled')
         self.speed_combo.configure(state='readonly' if allow and self.uses_pu2ptu() else 'disabled')
-        wait=self.closing_link is not None and self.closing_link.thread.is_alive()
+        wait = self.closing_link is not None and self.closing_link.thread.is_alive()
         self.connect_button.configure(text=self.t('disconnect' if connected else 'connect'),
                                       state='disabled' if wait or self.settings_open else 'normal')
         self.render_presets(allow and modes['presets'])
@@ -1213,11 +1368,13 @@ class RotorApp:
                              activebackground=JOG_GREEN if pressed else '#344c61')
 
     def start_jog(self,direction,source):
-        if not self.can_move():return 'break'
+        if not self.can_move() or not self.supports_jog():return 'break'
         if self.jog and self.jog!=direction:self.release_jog();return 'break'
         if self.jog==direction:return 'break'
-        self.beam_notice=None
-        self.set_jog(direction,source)
+        self.release_tracking(pause=True, stop=True)
+        self.local_motion_target = None
+        self.beam_notice = None
+        self.set_jog(direction, source)
         if source == 'mouse':
             (self.left_button if direction < 0 else self.right_button).focus_set()
         self.link.send('JOG,L' if direction<0 else 'JOG,R');self.last_jog=time.monotonic()
@@ -1228,8 +1385,11 @@ class RotorApp:
             self.set_jog(0)
             if self.link:self.link.send('STOP')
 
+    def jog_has_focus(self, focus):
+        return focus in tuple(map(str, (self.left_button, self.stop_button, self.right_button)))
+
     def key_start(self,event,direction):
-        if self.root.focus_get() in (self.left_button, self.stop_button, self.right_button):
+        if self.jog_has_focus(str(self.root.tk.call('focus'))):
             return self.start_jog(direction,'keyboard')
 
     def key_release(self,event,direction):
@@ -1243,16 +1403,20 @@ class RotorApp:
         def check():
             if self.closing:
                 return
-            focus = self.root.focus_get()
-            if focus is None or (self.jog_source == 'keyboard' and
-                                 focus not in (self.left_button, self.stop_button, self.right_button)):
+            focus = str(self.root.tk.call('focus'))
+            if not focus or (self.jog_source == 'keyboard' and not self.jog_has_focus(focus)):
                 self.release_jog()
         self.root.after(50,check)
 
-    def stop(self,event=None):
-        self.beam_notice=None
+    def stop(self, event=None, *, external=False):
+        self.release_tracking(pause=True)
+        self.local_motion_target = None
+        self.beam_notice = None
         self.set_jog(0)
-        if self.link:self.link.send('STOP');self.log_message('stop_requested')
+        fault = isinstance(self.last_state, Status) and self.last_state.mode == 4
+        if self.link and not (external and fault):
+            self.link.send('STOP')
+            self.log_message('stop_requested')
         return 'break'
 
     def entered_angle(self):
@@ -1268,52 +1432,353 @@ class RotorApp:
                 self.send_move(value)
         return 'break'
 
-    def send_move(self, value):
-        if self.can_move():
-            self.beam_notice=None
-            self.release_jog()
-            self.link.send(f'MOVE,{value:.3f}')
-            self.log_message('move_requested',angle=value)
+    def current_azimuth(self):
+        if self.last_state is not None:
+            return antenna_azimuth(self.last_state.azimuth, self.map_settings['azimuth_offset'])
+        return None
 
-    def configure_n1mm(self, settings):
-        listener = None
-        if settings['n1mm_enabled']:
-            port = settings['n1mm_port']
-            if self.n1mm is not None and self.map_settings['n1mm_port'] == port:
-                return
-            listener = n1mm_socket(port)
-        if self.n1mm is not None:
-            self.n1mm.close()
-        self.n1mm = listener
+    def resolve_target(self, azimuth, *, allow_reverse=True, bidirectional=False):
+        state = self.last_state
+        profile = self.serial_profile()
+        travel = profile.travel if profile else PU2PTU_TRAVEL
+        step = profile.step if profile else .001
+        both = allow_reverse and (self.map_settings['bidirectional'] or bidirectional)
+        offset = self.map_settings['azimuth_offset']
+        current = state.position if state else None
+        if isinstance(state, Status) and state.limit:
+            # O firmware sempre resolve a volta mais próxima de cada azimute.
+            # Filtre essa escolha física antes de tentar o outro lóbulo.
+            headings = (azimuth, azimuth + 180) if both else (azimuth,)
+            candidates = [mechanical_target(heading, offset, travel, current, step=step)
+                          for heading in headings]
+            return min((target for target in candidates if target is not None
+                        and (target - current) * state.limit >= 0),
+                       key=lambda target: abs(target - current), default=None)
+        return mechanical_target(azimuth, offset, travel, current, bidirectional=both, step=step)
 
-    def poll_n1mm(self):
-        if self.n1mm is None:
-            return
-        for _ in range(16):
-            try:
-                packet = self.n1mm.recv(1025)
-            except BlockingIOError:
-                break
-            except OSError:
-                self.n1mm.close()
-                self.n1mm = None
-                self._render_connection()
-                break
+    def send_target(self, mechanical, azimuth, *, tracking=False):
+        command = mechanical % 360 if self.uses_pu2ptu() else mechanical
+        if self.link.send(f'MOVE,{command:.3f}') is False:
+            return False
+        if not tracking:
+            self.local_motion_target = mechanical
+            self.local_motion_deadline = time.monotonic() + 60
+            self.log_message('move_requested', angle=azimuth)
+        return True
+
+    def send_move(self, value, *, allow_reverse=True, bidirectional=False, external=False):
+        if not self.can_move() or (external and self.tracking_owner is not None):
+            return False
+        mechanical = self.resolve_target(value, allow_reverse=allow_reverse, bidirectional=bidirectional)
+        if mechanical is None:
+            self.log_message('unreachable_angle')
+            return False
+        if not external:
+            self.release_tracking(pause=True, stop=True)
+        self.beam_notice = None
+        self.release_jog()
+        return self.send_target(mechanical, value)
+
+    def park(self):
+        if self.can_park():
+            self.send_move(self.map_settings['park_azimuth'], allow_reverse=False)
+
+    @staticmethod
+    def network_endpoint(name, settings):
+        if settings[f'{name}_enabled']:
+            return settings[f'{name}_host'], settings[f'{name}_port']
+        return None
+
+    def open_listener(self, name, endpoint):
+        host, port = endpoint
+        listener = RotctldServer(host, port) if name == 'rotctld' else n1mm_socket(port, host)
+        setattr(self, name, listener)
+        self.listener_addresses[name] = endpoint
+
+    def close_listener(self, name):
+        listener = getattr(self, name)
+        if listener is not None:
+            if name == 'rotctld':
+                listener.close(self.tracking_disconnected)
+                self.tracking_paused = False
+            else:
+                listener.close()
+            setattr(self, name, None)
+        self.listener_addresses.pop(name, None)
+
+    def configure_network(self, settings):
+        desired = {name: self.network_endpoint(name, settings) for name in NETWORK_PORTS}
+        changes = {name: endpoint for name, endpoint in desired.items()
+                   if endpoint != self.listener_addresses.get(name)}
+        old = self.listener_addresses.copy()
+        released = []
+        added = []
+        try:
+            for name, endpoint in changes.items():
+                if name in old and any(other_endpoint and old[name][1] == other_endpoint[1]
+                                       and (name == 'rotctld') == (other == 'rotctld')
+                                       for other, other_endpoint in changes.items()):
+                    self.close_listener(name)
+                    released.append(name)
+            for name, endpoint in changes.items():
+                if endpoint:
+                    # Open a new address before replacing an established listener.
+                    current = getattr(self, name)
+                    self.open_listener(name, endpoint)
+                    added.append((name, current))
+            for name, previous in added:
+                if previous:
+                    if name == 'rotctld':
+                        previous.close(self.tracking_disconnected)
+                        self.tracking_paused = False
+                    else:
+                        previous.close()
+        except OSError:
+            failed = name
+            for name, previous in added:
+                self.close_listener(name)
+                if previous:
+                    setattr(self, name, previous)
+                    self.listener_addresses[name] = old[name]
+            for name in released:
+                try:
+                    self.open_listener(name, old[name])
+                except OSError:
+                    pass
+            return failed
+        for name, endpoint in changes.items():
+            if endpoint is None:
+                self.close_listener(name)
+            if name == 'n1mm':
+                self.n1mm_last = None
+            elif name == 'wsjtx':
+                self.reset_wsjtx()
+        return None
+
+    def receive_udp(self, name, size):
+        listener = getattr(self, name)
+        if listener is not None:
+            for _ in range(16):
+                try:
+                    yield listener.recvfrom(size)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    self.close_listener(name)
+                    break
+
+    def poll_n1mm(self, now):
+        stopped = False
+        for packet, sender in self.receive_udp('n1mm', 1025):
             command = n1mm_command(packet, self.map_settings['n1mm_name'])
             if command is None:
                 continue
             angle = command.heading
+            self.n1mm_last = sender[0], command
             if angle is None:
-                self.stop()
-            elif self.can_move() and not self.jog:
-                if self.map_settings['keep_in_beam'] and inside_beam(self.last_state.azimuth, angle,
-                                                                  self.map_panel.opening):
+                self.stop(external=True)
+                stopped = True
+            elif not stopped and self.can_move() and self.has_position_feedback() and not (self.jog or self.tracking_owner):
+                azimuth = self.current_azimuth()
+                both = self.map_settings['bidirectional'] or command.bidirectional
+                if self.map_settings['keep_in_beam'] and (
+                    inside_beam(azimuth, angle, self.map_panel.opening)
+                    or (both and inside_beam(azimuth + 180, angle, self.map_panel.opening))
+                ):
                     self.link.send('STOP')
-                    self.beam_notice = (angle, time.monotonic() + 3)
-                    self.log_message('n1mm_inside',angle=angle)
+                    self.local_motion_target = None
+                    self.beam_notice = (angle, now + 3)
+                    self.log_message('n1mm_inside', angle=angle)
                     self._render_status()
                 else:
-                    self.send_move(angle)
+                    self.send_move(angle, bidirectional=command.bidirectional, external=True)
+        host = self.map_settings['n1mm_feedback']
+        azimuth = self.current_azimuth()
+        if self.n1mm is None or not host or azimuth is None or now - self.last_rx > .8:
+            return
+        if now - self.n1mm_feedback_at >= .5:
+            self.n1mm_feedback_at = now
+            name = self.map_settings['n1mm_name']
+            if not name and self.n1mm_last:
+                name = self.n1mm_last[1].name
+            report = n1mm_feedback(name, azimuth)
+            if report:
+                try:
+                    self.n1mm.sendto(report, (host, N1MM_FEEDBACK_PORT))
+                except OSError:
+                    pass
+
+    def reset_wsjtx(self):
+        self.wsjtx_last = self.wsjtx_selection = None
+        if self.lookup_source == 'wsjtx':
+            self.lookup_id += 1
+        if self.map_panel.target_source == 'wsjtx' or (self.target_error and self.target_error[0] == 'wsjtx'):
+            self.clear_target()
+
+    def poll_wsjtx(self, now):
+        for packet, sender in self.receive_udp('wsjtx', 4097):
+            message = wsjtx_message(packet)
+            if message is None:
+                continue
+            peer = sender, message.instance
+            if message.kind == 6:
+                if self.wsjtx_last and self.wsjtx_last[0] == peer:
+                    self.reset_wsjtx()
+                continue
+            if message.kind == 0 and self.wsjtx_last and self.wsjtx_last[0] != peer:
+                continue
+            if self.wsjtx_last and self.wsjtx_last[0] != peer:
+                self.reset_wsjtx()
+            self.wsjtx_last = peer, now
+            if message.kind == 1 and message != self.wsjtx_selection:
+                self.reset_wsjtx()
+                self.wsjtx_last = peer, now
+                self.wsjtx_selection = message
+        if self.wsjtx is None or (self.wsjtx_last and now - self.wsjtx_last[1] > WSJTX_TIMEOUT):
+            if self.wsjtx_last is not None:
+                self.reset_wsjtx()
+
+    def release_tracking(self, *, pause=False, stop=False):
+        active = self.tracking_owner is not None
+        if active and stop and self.link:
+            self.link.send('STOP')
+        if pause and (active or (self.rotctld and self.rotctld.clients)):
+            self.tracking_paused = True
+        self.tracking_owner = self.tracking_request = self.tracking_last_target = None
+        self.tracking_sent = 0.0
+
+    def rearm_tracking(self):
+        if not self.settings_open and not self.jog:
+            self.tracking_paused = False
+            self.render_integrations()
+
+    def tracking_disconnected(self, client):
+        if self.tracking_owner is client:
+            self.release_tracking(stop=True)
+
+    def handle_rotctld(self, client, name, args):
+        now = time.monotonic()
+        if name == 'dump_caps':
+            feedback = self.has_position_feedback()
+            parked = self.map_settings['park_azimuth'] is not None and feedback
+            elevation = f"{self.map_settings['rotctld_elevation']:.1f}"
+            return 0, (('Model name', 'Rotor PU2PTU'), ('Mfg name', 'PU2PTU'),
+                       ('Rot type', 'Azimuth'), ('Min Azimuth', '0.0'), ('Max Azimuth', '360.0'),
+                       ('Min Elevation', elevation), ('Max Elevation', elevation),
+                       ('Can get Position', 'Y' if feedback else 'N'),
+                       ('Can set Position', 'Y' if feedback else 'N'),
+                       ('Can Stop', 'Y' if feedback else 'N'), ('Can park', 'Y' if parked else 'N'))
+        if name == 'get_pos':
+            azimuth = self.current_azimuth()
+            if azimuth is None or now - self.last_rx > .8:
+                return NOT_READY, ()
+            if client is self.tracking_owner:
+                self.tracking_activity = now
+            return 0, (('Azimuth', f'{azimuth:.6f}'),
+                       ('Elevation', f"{self.map_settings['rotctld_elevation']:.6f}"))
+        if not self.has_position_feedback():
+            return UNIMPLEMENTED, ()
+        if self.tracking_owner is not None and client is not self.tracking_owner:
+            return REJECTED, ()
+        if name == 'stop':
+            if not self.link:
+                return NOT_READY, ()
+            if self.jog or self.local_motion_target is not None:
+                return REJECTED, ()
+            self.stop(external=True)
+            return 0, ()
+        local_motion = self.local_motion_target is not None or (
+            self.tracking_owner is None and isinstance(self.last_state, Status) and self.last_state.mode in (2, 3)
+        )
+        if self.tracking_paused or self.jog or local_motion:
+            return REJECTED, ()
+        if not self.can_move():
+            return NOT_READY, ()
+        exact = name == 'park'
+        azimuth = self.map_settings['park_azimuth'] if exact else float(args[0]) % 360
+        if azimuth is None:
+            return UNIMPLEMENTED, ()
+        if self.resolve_target(azimuth, allow_reverse=not exact) is None:
+            return INVALID, ()
+        self.tracking_owner = client
+        self.tracking_activity = self.tracking_update = now
+        self.tracking_request = azimuth, exact
+        return 0, ()
+
+    def poll_tracking(self, now):
+        if self.rotctld is not None:
+            try:
+                self.rotctld.poll(self.handle_rotctld, self.tracking_disconnected)
+            except OSError:
+                self.close_listener('rotctld')
+        if self.tracking_owner is None:
+            return
+        if (now - self.tracking_activity > TRACKING_TRAFFIC_TIMEOUT
+                or now - self.tracking_update > TRACKING_TARGET_TIMEOUT):
+            self.release_tracking(stop=True)
+            return
+        if self.tracking_request is None or now - self.tracking_sent < TRACKING_COMMAND_INTERVAL:
+            return
+        if not self.can_move():
+            return
+        azimuth, exact = self.tracking_request
+        self.tracking_request = None
+        mechanical = self.resolve_target(azimuth, allow_reverse=not exact)
+        if mechanical is None:
+            self.release_tracking(stop=True)
+            return
+        tolerance = .05 if exact else self.map_settings['rotctld_tolerance']
+        reference = self.tracking_last_target
+        if reference is None:
+            reference = self.last_state.position
+        if abs(mechanical - reference) > tolerance and self.send_target(mechanical, azimuth, tracking=True):
+            self.tracking_last_target = mechanical
+            self.tracking_sent = now
+
+    def render_integrations(self):
+        lines = []
+        for name in NETWORK_PORTS:
+            endpoint = self.network_endpoint(name, self.map_settings)
+            if endpoint:
+                key = 'listener_active' if getattr(self, name) is not None else 'listener_unavailable'
+                lines.append(self.t(f'{name}_tab') + ' · ' + self.t(key, host=endpoint[0], port=endpoint[1]))
+        if self.n1mm_last:
+            sender, command = self.n1mm_last
+            action = self.t('stop') if command.heading is None else f'{command.heading:.1f}°'
+            lines.append(f'N1MM+ · {sender} · {action}')
+        if self.wsjtx_last:
+            (sender, _), _ = self.wsjtx_last
+            target = self.wsjtx_selection
+            dx = ' '.join(filter(None, (target.call, target.grid))) if target else ''
+            status = dx or self.t('wsjtx_no_target')
+            if target and target.call and not target.grid:
+                status += ' · ' + self.t('wsjtx_grid_missing')
+            lines.append(f'WSJT-X · {sender[0]} · {status}')
+        if self.tracking_paused:
+            lines.append(self.t('tracking_paused'))
+        elif self.tracking_owner:
+            lines.append(self.t('tracking_owner', host=self.tracking_owner.peer[0]))
+        elif self.rotctld and self.rotctld.clients:
+            lines.append(self.t('tracking_clients', count=len(self.rotctld.clients)))
+        text = '\n'.join(lines)
+        if self.integration_text.get() != text:
+            self.integration_text.set(text)
+        if text:
+            self.integration_panel.pack(fill='x', before=self.park_button, pady=(0, 5))
+        else:
+            self.integration_panel.pack_forget()
+        if self.wsjtx is not None:
+            self.wsjtx_preview_button.pack(fill='x', pady=(3, 0))
+        else:
+            self.wsjtx_preview_button.pack_forget()
+        target = self.wsjtx_selection
+        available = target and (target.grid or (target.call and self.qrz and not (self.lookup_busy or self.qrz_auth_failed)))
+        self.wsjtx_preview_button.configure(state='normal' if available and not self.settings_open else 'disabled')
+        if self.tracking_paused and self.rotctld is not None:
+            self.rearm_button.pack(fill='x', pady=(3, 0))
+            self.rearm_button.configure(state='disabled' if self.settings_open or self.jog else 'normal')
+        else:
+            self.rearm_button.pack_forget()
 
     def draw_bar(self):
         self.bar.delete('all');width=max(100,self.bar.winfo_width())
@@ -1328,17 +1793,22 @@ class RotorApp:
     def _render_status(self):
         state=self.last_state
         if state is None:
-            self.cardinal_text.set(self.t('no_telemetry' if self.link is None else 'waiting_rotor'))
+            no_feedback = self.ready and not self.has_position_feedback()
+            self.cardinal_text.set(self.t('position_unavailable' if no_feedback else
+                                          'no_telemetry' if self.link is None else 'waiting_rotor'))
             self.motion_text.set(self.t('unknown_motion'));self.target_text.set(self.t('target_label'))
             self.motion_label.configure(fg=MUTED)
             detail = ('select_port' if self.link is None else
                       'verifying' if self.uses_pu2ptu() else 'gs_verifying')
-            if self.connection_state == 'reason_3':
+            if no_feedback:
+                detail = 'dcu_one_way'
+            elif self.connection_state == 'reason_3':
                 detail = 'telemetry_expired'
             self.detail_text.set(self.t(detail))
             return
-        self.azimuth_text.set(f'{state.azimuth:05.1f}°')
-        sector=int(((state.azimuth%360)+11.25)/22.5)%16
+        azimuth = self.current_azimuth()
+        self.azimuth_text.set(f'{round(azimuth, 1) % 360:05.1f}°')
+        sector = int((azimuth + 11.25) / 22.5) % 16
         directions=DIRECTIONS
         if self.t.language in ('pt','es'):directions=('N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSO','SO','OSO','O','ONO','NO','NNO')
         elif self.t.language=='de':directions=('N','NNO','NO','ONO','O','OSO','SO','SSO','S','SSW','SW','WSW','W','WNW','NW','NNW')
@@ -1359,18 +1829,34 @@ class RotorApp:
             arrows=('‹' if state.direction<0 else '›')*count
         self.motion_text.set(notice or self.t(f'mode_{state.mode}')+('  '+arrows if arrows else ''))
         self.motion_label.configure(fg=RED if state.mode==4 or state.pwm>=220 else GREEN)
-        self.target_text.set(self.t('active_target',target=state.target%360,remaining=abs(state.target-state.position))
+        self.target_text.set(self.t('active_target',target=antenna_azimuth(state.target, self.map_settings['azimuth_offset']),
+                                                    remaining=abs(state.target-state.position))
                              if state.target is not None else self.t('target_label'))
         limit=self.t('left_limit' if state.limit==1 else 'right_limit' if state.limit==-1 else 'course_available')
         detail=self.t(f'reason_{state.reason}' if state.mode in (0,4) else f'mode_{state.mode}')
-        self.detail_text.set(self.t('detail',detail=detail,limit=limit,pwm=state.pwm))
+        text = self.t('detail', detail=detail, limit=limit, pwm=state.pwm)
+        if self.map_settings['azimuth_offset']:
+            text += '\n' + self.t('gs_position', angle=state.position)
+        self.detail_text.set(text)
 
     def apply_status(self,state):
         self.last_state=state;self.last_rx=time.monotonic()
-        self.map_panel.set_heading(state.azimuth);self._refresh_ready()
+        self.map_panel.set_heading(self.current_azimuth())
+        self._refresh_ready()
+        if self.local_motion_target is not None and (
+            abs(state.position - self.local_motion_target) <= 1.5 or self.last_rx > self.local_motion_deadline
+        ):
+            self.local_motion_target = None
         if isinstance(state,Status):
-            if self.jog and (state.mode in (1, 4, 5) or state.mode == 0 and state.reason in (2, 3, 8)):
-                self.set_jog(0)
+            blocked = state.mode in (1, 4, 5) or state.mode == 0 and state.reason in (2, 3, 8)
+            if blocked:
+                if self.jog:
+                    self.set_jog(0)
+                if self.tracking_owner is not None:
+                    self.release_tracking(pause=True)
+                    if isinstance(self.link, SerialLink):
+                        self.link.discard_motion()
+                self.local_motion_target = None
             key=state.mode,state.reason,state.limit
             if key!=self.last_logged:
                 if state.mode in (0,4) and state.reason!=0:self.log_message(f'reason_{state.reason}')
@@ -1385,12 +1871,22 @@ class RotorApp:
             for _ in range(128):
                 try:kind,payload=link.events.get_nowait()
                 except queue.Empty:break
-                if kind=='status':self.apply_status(payload)
+                if kind == 'opened':
+                    self._refresh_ready()
+                    self._render_status()
+                    self._update_enabled()
+                elif kind=='status':self.apply_status(payload)
                 elif kind=='speed':self.apply_speed(payload)
                 elif kind=='identified':self.log_message('identified',version=payload);self.last_ping=0.0
                 elif kind=='reply' and payload.startswith('ERR,'):
                     code=payload.split(',',1)[1]
-                    if self.jog and code in ('LOCAL','FAULT','CONFIG'):self.set_jog(0)
+                    if code in ('LOCAL', 'FAULT', 'CONFIG'):
+                        if self.jog:
+                            self.set_jog(0)
+                        self.release_tracking(pause=True)
+                        self.local_motion_target = None
+                        if isinstance(self.link, SerialLink):
+                            self.link.discard_motion()
                     if self.pending_speed and code in ('SPEED','CONFIG'):
                         self.pending_speed=None;self._render_speed();self._update_enabled()
                     if payload!=self.last_error:
@@ -1420,15 +1916,18 @@ class RotorApp:
             self.closing_link = None
             self._update_enabled()
         self.poll_lookup()
-        self.poll_n1mm()
+        self.poll_n1mm(now)
+        self.poll_wsjtx(now)
+        self.poll_tracking(now)
+        self.render_integrations()
         self.root.after(50,self.tick)
 
     def close(self):
         self.closing=True;self.release_jog()
         if self.save_timer is not None:self.root.after_cancel(self.save_timer)
         self.save_settings();self.map_panel.close()
-        if self.n1mm is not None:
-            self.n1mm.close()
+        for name in NETWORK_PORTS:
+            self.close_listener(name)
         link=self.link or self.closing_link
         if link:link.close()
         deadline=time.monotonic()+.45

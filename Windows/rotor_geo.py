@@ -83,6 +83,17 @@ def bearing_distance(lat1, lon1, lat2, lon2):
     return g['azi1'] % 360, g['s12']/1000
 
 
+def path_headings(lat1, lon1, lat2, lon2):
+    """Mantém o SP elipsoidal e calcula o LP do mesmo grande círculo exibido no mapa."""
+    short = bearing_distance(lat1, lon1, lat2, lon2)
+    circle = GREAT_CIRCLE.Inverse(lat1, lon1, lat2, lon2)
+    arc = circle['a12']
+    if 180 - arc < 1e-8:
+        raise ValueError('antipodal_target')
+    long = ((circle['azi1'] + 180) % 360, math.radians(360 - arc) * GREAT_CIRCLE.a / 1000)
+    return short, long
+
+
 def destination(lat, lon, bearing, km):
     g = Geodesic.WGS84.Direct(lat, lon, bearing, km*1000)
     return g['lat2'], g['lon2']

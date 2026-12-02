@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import queue
 import threading
 import time
@@ -19,25 +20,30 @@ import webbrowser
 from rotor_i18n import Translator, LANGUAGES
 
 from PIL import Image, ImageDraw, ImageTk
-from rotor_geo import (MAX_LAT, MAX_LOCATOR_LENGTH, MAX_ZOOM, TILE_SIZE, MapView, Station, bearing_distance,
+from rotor_geo import (MAX_LAT, MAX_LOCATOR_LENGTH, MAX_ZOOM, TILE_SIZE, MapView, Station, bearing_distance, path_headings,
                        bearing_tip, canonical_locator, cone_polygon, fit_view, fit_zoom,
                        geodesic_path, locator_center, long_geodesic_path, number, parse_angle, world_latlon, world_pixel)
 from rotor_gs232 import BAUD_RATES, PROTOCOLS, SerialSettings, default_baud
-from rotor_network import N1MM_PORT, parse_udp_port
+from rotor_network import LOCALHOST, N1MM_PORT, WSJTX_PORT, parse_ipv4, parse_udp_port
+from rotor_rotctld import ROTCTLD_PORT
+from rotor_pointing import PU2PTU_TRAVEL, mechanical_target
+from rotor_serial_profiles import PROFILES
 
 BG = '#111820'
 PANEL = '#1c2834'
 FG = '#e5edf5'
 MUTED = '#9dafc0'
 TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
-USER_AGENT = 'RotorPU2PTU/1.4 (Desktop antenna pointing map)'
+USER_AGENT = 'RotorPU2PTU/1.5 (Desktop antenna pointing map)'
 CACHE_SECONDS = 7*24*60*60
 SIDEBAR_WIDTH = 390
 DEFAULT_CONE_RADIUS = 120
 MIN_CONE_RADIUS, MAX_CONE_RADIUS = 30, 500
 PRESET_COUNT = 6
 PRESET_NAME_LIMIT = 7
-POINTING_MODES = ('angle', 'presets', 'grid', 'qrz', 'map')
+POINTING_MODES = {'angle': 'pointing_angle', 'presets': 'presets_tab', 'grid': 'pointing_grid',
+                  'qrz': 'qrz_tab', 'map': 'pointing_map', 'dxcc': 'dxcc_tab'}
+NETWORK_PORTS = {'n1mm': N1MM_PORT, 'wsjtx': WSJTX_PORT, 'rotctld': ROTCTLD_PORT}
 SHORT_PATH_COLOR, LONG_PATH_COLOR = '#1674d1', '#d32f3f'
 
 
@@ -56,9 +62,13 @@ class SettingsStore:
                    'view': None, 'sidebar_width': SIDEBAR_WIDTH, 'target_grid': '',
                    'target_point': None, 'target_label': '', 'language': 'pt',
                    'cone_radius': DEFAULT_CONE_RADIUS, 'serial_config': SerialSettings(),
-                   'n1mm_enabled': False, 'n1mm_name': '', 'n1mm_port': N1MM_PORT, 'keep_in_beam': False,
+                   'n1mm_name': '', 'n1mm_feedback': '', 'keep_in_beam': False,
+                   'bidirectional': False, 'azimuth_offset': 0.0, 'park_azimuth': None,
+                   'rotctld_elevation': 0.0, 'rotctld_tolerance': 2.0, 'target_source': '',
                    'presets': [None] * PRESET_COUNT, 'preset_names': [''] * PRESET_COUNT,
                    'pointing_modes': dict.fromkeys(POINTING_MODES, True)}
+        for name, port in NETWORK_PORTS.items():
+            default.update({f'{name}_enabled': False, f'{name}_port': port, f'{name}_host': LOCALHOST})
         try:
             d = json.loads(self.path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
@@ -68,13 +78,25 @@ class SettingsStore:
         if d.get('language') in LANGUAGES:
             default['language'] = d['language']
         default['serial_config'] = SerialSettings.load(d.get('serial_config'))
-        for key in ('n1mm_enabled', 'keep_in_beam'):
+        for key in ('keep_in_beam', 'bidirectional'):
             default[key] = d.get(key) is True
+        for name in NETWORK_PORTS:
+            default[f'{name}_enabled'] = d.get(f'{name}_enabled') is True
+            for suffix, parse in (('port', parse_udp_port), ('host', parse_ipv4)):
+                key = f'{name}_{suffix}'
+                try:
+                    default[key] = parse(d.get(key, default[key]))
+                except ValueError:
+                    # Uma interface inválida volta ao loopback com a recepção desativada.
+                    if suffix == 'host':
+                        default[f'{name}_enabled'] = False
         try:
-            default['n1mm_port'] = parse_udp_port(d.get('n1mm_port', N1MM_PORT))
+            default['n1mm_feedback'] = parse_ipv4(d.get('n1mm_feedback', ''))
         except ValueError:
             pass
-        for key, size in (('n1mm_name', 64), ('target_label', 24)):
+        if d.get('target_source') in ('map', 'grid', 'qrz', 'dxcc'):
+            default['target_source'] = d['target_source']
+        for key, size in (('n1mm_name', 64), ('target_label', 160)):
             if isinstance(d.get(key), str):
                 default[key] = d[key].strip()[:size]
         if isinstance(d.get('presets'), list):
@@ -100,7 +122,9 @@ class SettingsStore:
             pass
         for key, low, high in [('radius',1,3000), ('opening',1,360), ('opacity',.05,.6),
                                ('cone_radius',MIN_CONE_RADIUS,MAX_CONE_RADIUS),
-                               ('sidebar_width',1,4000)]:
+                               ('sidebar_width',1,4000), ('azimuth_offset',-180,180),
+                               ('park_azimuth',0,360), ('rotctld_elevation',0,90),
+                               ('rotctld_tolerance',.1,15)]:
             try: default[key] = number(d.get(key,default[key]),low,high,key)
             except ValueError: pass
         try:
@@ -131,9 +155,16 @@ class SettingsStore:
         if 'serial_config' in values:
             values['serial_config'] = asdict(values['serial_config'])
         self.folder.mkdir(parents=True, exist_ok=True)
-        temp = self.path.with_suffix('.tmp')
-        temp.write_text(json.dumps(values,ensure_ascii=False,indent=2),encoding='utf-8')
-        temp.replace(self.path)
+        temp = None
+        try:
+            with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.folder, delete=False) as stream:
+                temp = Path(stream.name)
+                json.dump(values, stream, ensure_ascii=False, indent=2)
+            temp.replace(self.path)
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+
 
 
 class TileStore:
@@ -287,7 +318,16 @@ class StationPanel(tk.Frame):
         self.grid_value, self.opening_value = tk.StringVar(), tk.StringVar()
         self.protocol, self.port, self.baud = tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.n1mm_enabled, self.keep_in_beam = tk.BooleanVar(), tk.BooleanVar()
-        self.n1mm_name, self.n1mm_port = tk.StringVar(), tk.StringVar()
+        self.n1mm_name, self.n1mm_feedback = tk.StringVar(), tk.StringVar()
+        self.n1mm_port = tk.StringVar()
+        self.azimuth_offset, self.park_azimuth = tk.StringVar(), tk.StringVar()
+        self.bidirectional = tk.BooleanVar()
+        self.network_options = {
+            name: (self.n1mm_enabled if name == 'n1mm' else tk.BooleanVar(),
+                   self.n1mm_port if name == 'n1mm' else tk.StringVar(), tk.StringVar())
+            for name in NETWORK_PORTS
+        }
+        self.rotctld_elevation, self.rotctld_tolerance = tk.StringVar(), tk.StringVar()
         self.preset_angles = [tk.StringVar() for _ in range(PRESET_COUNT)]
         self.preset_names = [tk.StringVar() for _ in range(PRESET_COUNT)]
         self.pointing_modes = {mode: tk.BooleanVar() for mode in POINTING_MODES}
@@ -322,6 +362,7 @@ class StationPanel(tk.Frame):
         self.section = 'station'
         for index, (section, key) in enumerate((('station', 'station_tab'), ('connection', 'connection_tab'),
                                                 ('qrz', 'qrz_tab'), ('n1mm', 'n1mm_tab'),
+                                                ('wsjtx', 'wsjtx_tab'), ('rotctld', 'rotctld_tab'),
                                                 ('presets', 'presets_tab'), ('sidebar', 'sidebar_tab'))):
             widget = tk.Button(navigation, text=self.t(key), command=lambda name=section: self.select_section(name),
                                bg=PANEL, fg=FG, activebackground='#344c61', activeforeground=FG,
@@ -336,7 +377,6 @@ class StationPanel(tk.Frame):
         box = self.sections['station']
         connection = self.sections['connection']
         qrz = self.sections['qrz']
-        n1mm = self.sections['n1mm']
         presets = self.sections['presets']
         sidebar = self.sections['sidebar']
         box.columnconfigure((0, 1), weight=1, uniform='coordinates')
@@ -388,15 +428,27 @@ class StationPanel(tk.Frame):
         label('beam_label', 11, color=FG)
         self.opening_entry = entry(self.opening_value, 12, column=0, span=1)
         label('beam_hint', 13, size=10)
+        label('antenna_offset', 14)
+        entry(self.azimuth_offset, 15, column=0, span=1)
+        label('park_azimuth', 16)
+        entry(self.park_azimuth, 17, column=0, span=1)
+        bilateral = tk.Checkbutton(box, text=self.t('bidirectional'), variable=self.bidirectional,
+                                   bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG,
+                                   activeforeground=FG, font=(font, 10), anchor='w', justify='left')
+        bilateral.grid(row=18, column=0, columnspan=2, sticky='ew', pady=(6, 0))
+        self.localized.append((bilateral, 'bidirectional'))
+        wrapped.append((bilateral, 2))
+
         def field_label(page, key):
             widget = tk.Label(page, text=self.t(key), bg=BG, fg=MUTED,
-                              anchor='w', font=(font, 10))
+                              anchor='w', justify='left', font=(font, 10))
             widget.pack(fill='x', pady=(5, 2))
+            widget.bind('<Configure>', lambda event: event.widget.configure(wraplength=max(80, event.width - 8)))
             self.localized.append((widget, key))
 
         field_label(connection, 'protocol')
         self.protocol_combo = ttk.Combobox(connection, textvariable=self.protocol,
-                                           values=PROTOCOLS, state='readonly', width=12)
+                                           values=PROTOCOLS, state='readonly', width=19)
         self.protocol_combo.pack(anchor='w')
         self.protocol_combo.bind('<<ComboboxSelected>>',
                                  lambda event: self.baud.set(str(default_baud(self.protocol.get()))))
@@ -444,14 +496,28 @@ class StationPanel(tk.Frame):
             widget.bind('<Configure>', lambda event: event.widget.configure(wraplength=max(100, event.width - 28)))
             return widget
 
-        checkbutton(n1mm, 'n1mm_enable', self.n1mm_enabled)
-        checkbutton(n1mm, 'n1mm_beam', self.keep_in_beam)
-        field_label(n1mm, 'n1mm_port')
-        self.n1mm_port_entry = ttk.Entry(n1mm, textvariable=self.n1mm_port, width=8)
-        self.n1mm_port_entry.pack(anchor='w')
-        self.n1mm_port_entry.bind('<Return>', lambda event: self.commit())
-        field_label(n1mm, 'n1mm_name')
-        ttk.Entry(n1mm, textvariable=self.n1mm_name, width=18).pack(anchor='w', pady=(0, 5))
+        def field_entry(page, key, variable, width=18):
+            field_label(page, key)
+            widget = ttk.Entry(page, textvariable=variable, width=width)
+            widget.pack(anchor='w')
+            widget.bind('<Return>', lambda event: self.commit())
+            return widget
+
+        self.network_port_entries = {}
+        for name, (enabled, port, host) in self.network_options.items():
+            page = self.sections[name]
+            checkbutton(page, f'{name}_enable', enabled)
+            field_entry(page, 'network_host', host)
+            port_key = 'network_tcp_port' if name == 'rotctld' else 'n1mm_port'
+            self.network_port_entries[name] = field_entry(page, port_key, port, 8)
+            field_label(page, 'network_host_hint')
+            if name == 'n1mm':
+                checkbutton(page, 'n1mm_beam', self.keep_in_beam)
+                field_entry(page, 'n1mm_name', self.n1mm_name)
+                field_entry(page, 'feedback_host', self.n1mm_feedback)
+            elif name == 'rotctld':
+                field_entry(page, 'fixed_elevation', self.rotctld_elevation, 8)
+                field_entry(page, 'tracking_tolerance', self.rotctld_tolerance, 8)
 
         for column, key in enumerate(('preset_angle', 'preset_name'), start=1):
             widget = tk.Label(presets, text=self.t(key), bg=BG, fg=MUTED, font=(font, 10),
@@ -471,7 +537,7 @@ class StationPanel(tk.Frame):
                 self.first_preset_entry = angle_entry
 
         field_label(sidebar, 'pointing_modes')
-        for mode, key in zip(POINTING_MODES, ('pointing_angle', 'presets_tab', 'pointing_grid', 'qrz_tab', 'pointing_map')):
+        for mode, key in POINTING_MODES.items():
             widget = checkbutton(sidebar, key, self.pointing_modes[mode])
             if mode == 'angle':
                 self.first_mode_checkbox = widget
@@ -535,8 +601,8 @@ class StationPanel(tk.Frame):
     def focus_section(self):
         control = {'station': self.name_entry, 'connection': self.port_combo,
                    'qrz': self.qrz_password_entry if self.qrz_user.get() else self.qrz_user_entry,
-                   'n1mm': self.n1mm_port_entry, 'presets': self.first_preset_entry,
-                   'sidebar': self.first_mode_checkbox}[self.section]
+                   'presets': self.first_preset_entry, 'sidebar': self.first_mode_checkbox,
+                   **self.network_port_entries}[self.section]
         control.focus_set()
 
     def load(self, station, opening, settings, *, section=None, qrz_user='', qrz_status='qrz_not_configured'):
@@ -551,10 +617,19 @@ class StationPanel(tk.Frame):
         self.protocol.set(config.protocol)
         self.port.set(config.port)
         self.baud.set(str(config.baud))
-        self.n1mm_enabled.set(settings['n1mm_enabled'])
+        for name, (enabled, port, host) in self.network_options.items():
+            enabled.set(settings[f'{name}_enabled'])
+            port.set(str(settings[f'{name}_port']))
+            host.set(settings[f'{name}_host'])
         self.keep_in_beam.set(settings['keep_in_beam'])
         self.n1mm_name.set(settings['n1mm_name'])
-        self.n1mm_port.set(str(settings['n1mm_port']))
+        self.n1mm_feedback.set(settings['n1mm_feedback'])
+        self.azimuth_offset.set(str(settings['azimuth_offset']))
+        park = settings['park_azimuth']
+        self.park_azimuth.set('' if park is None else str(park))
+        self.bidirectional.set(settings['bidirectional'])
+        self.rotctld_elevation.set(str(settings['rotctld_elevation']))
+        self.rotctld_tolerance.set(str(settings['rotctld_tolerance']))
         for field, angle in zip(self.preset_angles, settings['presets']):
             field.set('' if angle is None else str(angle))
         for field, name in zip(self.preset_names, settings['preset_names']):
@@ -656,10 +731,23 @@ class StationPanel(tk.Frame):
             credentials = self.qrz_credentials()
         except ValueError as exc:
             return self.show_error('qrz', exc)
+        network = {}
+        for name, (enabled, port, host) in self.network_options.items():
+            try:
+                network.update({f'{name}_enabled': enabled.get(), f'{name}_port': parse_udp_port(port.get()),
+                                f'{name}_host': parse_ipv4(host.get())})
+            except ValueError as exc:
+                return self.show_error(name, exc)
         try:
-            port = parse_udp_port(self.n1mm_port.get())
+            feedback = self.n1mm_feedback.get().strip()
+            network['n1mm_feedback'] = parse_ipv4(feedback) if feedback else ''
         except ValueError as exc:
             return self.show_error('n1mm', exc)
+        try:
+            elevation = number(self.rotctld_elevation.get(), 0, 90, '')
+            tolerance = number(self.rotctld_tolerance.get(), .1, 15, '')
+        except ValueError:
+            return self.show_error('rotctld', 'invalid_tracking_params')
         angles, names = [], []
         for slot, (angle, name) in enumerate(zip(self.preset_angles, self.preset_names), start=1):
             value = angle.get().strip()
@@ -672,13 +760,30 @@ class StationPanel(tk.Frame):
                 return self.show_error('presets', 'preset_invalid_name', slot=slot)
             names.append(name)
         config = SerialSettings(self.protocol.get(), self.port.get(), int(self.baud.get()))
-        if not self.apply_callback(station, opening, {
-            'serial_config': config, 'n1mm_enabled': self.n1mm_enabled.get(),
-            'n1mm_port': port, 'n1mm_name': self.n1mm_name.get().strip()[:64],
+        try:
+            offset = number(self.azimuth_offset.get(), -180, 180, '')
+        except ValueError:
+            return self.show_error('station', 'invalid_offset')
+        try:
+            park = self.park_azimuth.get().strip()
+            park = parse_angle(park) if park else None
+        except ValueError:
+            return self.show_error('station', 'invalid_park')
+        profile = PROFILES.get(config.protocol)
+        if park is not None:
+            travel = profile.travel if profile else PU2PTU_TRAVEL
+            step = profile.step if profile else .001
+            if mechanical_target(park, offset, travel, step=step) is None:
+                return self.show_error('station', 'unreachable_angle')
+        error = self.apply_callback(station, opening, {
+            **network, 'serial_config': config, 'n1mm_name': self.n1mm_name.get().strip()[:64],
             'keep_in_beam': self.keep_in_beam.get(), 'presets': angles, 'preset_names': names,
+            'azimuth_offset': offset, 'park_azimuth': park, 'bidirectional': self.bidirectional.get(),
+            'rotctld_elevation': elevation, 'rotctld_tolerance': tolerance,
             'pointing_modes': {mode: variable.get() for mode, variable in self.pointing_modes.items()},
-        }, credentials):
-            return self.show_error('n1mm', 'n1mm_unavailable', port=port)
+        }, credentials)
+        if error:
+            return self.show_error(error, 'listener_unavailable', port=network[f'{error}_port'])
         return True
 
 
@@ -692,11 +797,14 @@ class MapPanel(tk.Frame):
         self.station = settings['station']
         self.initial_radius = settings['radius']
         self.opening, self.opacity = settings['opening'], settings['opacity']
+        self.bidirectional = settings['bidirectional']
         self.beam_radius = settings['cone_radius']
         self.view = settings['view']
         self.target = self.azimuth = None
         self.route = self.long_route = ()
-        self.target_label = ''
+        self.target_label = self.target_source = ''
+        self.paths = ()
+        self.path_index = 0
         self.picker = None
         self.saved_view = None
         self.drag_origin = None
@@ -975,22 +1083,33 @@ class MapPanel(tk.Frame):
             self.azimuth = value
             self.invalidate()
 
-    def set_target(self, grid=None, *, point=None, label=''):
+    def set_target(self, grid=None, *, point=None, label='', source=''):
         self.target, self.route, self.long_route = None, (), ()
-        self.target_label = ''
+        self.target_label = self.target_source = ''
+        self.paths = ()
+        self.path_index = 0
         try:
             if self.station and (grid or point is not None):
                 lat, lon = locator_center(grid) if grid else point
-                station = self.station
-                bearing, km = bearing_distance(station.lat, station.lon, lat, lon)
-                self.route = geodesic_path(station.lat, station.lon, lat, lon)
-                self.long_route = long_geodesic_path(station.lat, station.lon, lat, lon)
-                self.target = (canonical_locator(grid) if grid else '', lat, lon, bearing, km)
+                lat = number(lat, -90, 90, 'Latitude')
+                lon = number(lon, -180, 180, 'Longitude')
+                coordinates = (self.station.lat, self.station.lon, lat, lon)
+                self.paths = path_headings(*coordinates)
+                self.route = geodesic_path(*coordinates)
+                self.long_route = long_geodesic_path(*coordinates)
+                self.target = (canonical_locator(grid) if grid else '', lat, lon, *self.paths[0])
                 self.target_label = label
+                self.target_source = source or ('grid' if grid else 'qrz' if label else 'map')
         finally:
             self.refresh_station_label()
             self.invalidate()
         return self.target
+
+    def select_path(self, index):
+        if self.target:
+            self.path_index = index
+            self.target = (*self.target[:3], *self.paths[index])
+            self.invalidate()
 
     def invalidate(self, base=False):
         self.dirty = True
@@ -1052,20 +1171,22 @@ class MapPanel(tk.Frame):
     def copies(left, right, span, width):
         return range(math.ceil(-right / span), math.floor((width - left) / span) + 1)
 
-    def draw_route(self, project, span, width, route, color):
+    def draw_route(self, project, span, width, route, color, selected):
         path = [project(lat, lon) for lat, lon in route]
         xs = [x for x, _ in path]
         for copy in self.copies(min(xs), max(xs), span, width):
             points = [(x + copy * span, y) for x, y in path]
-            self.canvas.create_line(points, fill=color, width=2, dash=(6, 5), tags='annotation')
+            self.canvas.create_line(points, fill=color, width=4 if selected else 2,
+                                    dash=() if selected else (6, 5), tags='annotation')
 
     def draw_route_legend(self, width, height):
         x, y = width - 8, height - 8
         font = (self.font, 9)
-        texts = ('Short path', 'Long path')
+        texts = (self.t('short_path'), self.t('long_path'))
         colors = (SHORT_PATH_COLOR, LONG_PATH_COLOR)
         labels = [self.canvas.create_text(x - 7, y - 11 - (1 - index) * 18, text=text,
-                                          font=font, fill='#203c40', anchor='e', tags='annotation')
+                                          font=(self.font, 9, 'bold') if index == self.path_index else font,
+                                          fill='#203c40', anchor='e', tags='annotation')
                   for index, text in enumerate(texts)]
         left = min(self.canvas.bbox(label)[0] for label in labels) - 32
         box = self.canvas.create_rectangle(left, y - 42, x, y, fill='white',
@@ -1074,7 +1195,8 @@ class MapPanel(tk.Frame):
         for index, color in enumerate(colors):
             row = y - 11 - (1 - index) * 18
             self.canvas.create_line(left + 6, row, left + 25, row, fill=color,
-                                    width=2, dash=(6, 5), tags='annotation')
+                                    width=4 if index == self.path_index else 2,
+                                    dash=() if index == self.path_index else (6, 5), tags='annotation')
 
     def draw_marker(self, x, y, text, color):
         self.canvas.create_oval(x - 5, y - 5, x + 5, y + 5, fill=color,
@@ -1119,19 +1241,22 @@ class MapPanel(tk.Frame):
             if self.azimuth is not None and not self.picker:
                 overlay = Image.new('RGBA', image.size)
                 draw = ImageDraw.Draw(overlay)
+                headings = (self.azimuth, self.azimuth + 180) if self.bidirectional else (self.azimuth,)
                 for center in centers:
-                    points = cone_polygon(center, self.azimuth, self.opening, self.beam_radius)
-                    draw.polygon(points, fill=(22, 133, 237, round(255 * self.opacity)))
-                    draw.line(points + [center], fill=(12, 104, 205, 200), width=2)
-                    tip = bearing_tip(center, self.azimuth, self.beam_radius)
-                    draw.line([center, tip], fill=(0, 106, 220, 240), width=2)
+                    for heading in headings:
+                        points = cone_polygon(center, heading, self.opening, self.beam_radius)
+                        draw.polygon(points, fill=(22, 133, 237, round(255 * self.opacity)))
+                        draw.line(points + [center], fill=(12, 104, 205, 200), width=2)
+                        tip = bearing_tip(center, heading, self.beam_radius)
+                        draw.line([center, tip], fill=(0, 106, 220, 240), width=2)
                 image = Image.alpha_composite(image.convert('RGBA'), overlay).convert('RGB')
             for center in centers:
                 if 0 <= center[0] <= width and 0 <= center[1] <= height:
                     self.draw_marker(*center, station.name, '#07596f')
         if self.target and not self.picker:
-            self.draw_route(project, span, width, self.long_route, LONG_PATH_COLOR)
-            self.draw_route(project, span, width, self.route, SHORT_PATH_COLOR)
+            routes = ((self.route, SHORT_PATH_COLOR), (self.long_route, LONG_PATH_COLOR))
+            for index in (1 - self.path_index, self.path_index):
+                self.draw_route(project, span, width, *routes[index], index == self.path_index)
             grid, lat, lon, bearing, km = self.target
             name = self.target_label or grid or self.t('map_point')
             x, y = project(lat, lon)

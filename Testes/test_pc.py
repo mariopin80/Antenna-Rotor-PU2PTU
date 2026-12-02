@@ -2,7 +2,6 @@
 Execute: python3 -m unittest discover -s Testes -v (na raiz do pacote).
 """
 import importlib.util
-import math
 import os
 from pathlib import Path
 import queue

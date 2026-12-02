@@ -2,12 +2,14 @@
 from dataclasses import dataclass
 import re
 
-PROTOCOLS = ('PU2PTU', 'GS-232A', 'GS-232B')
+PROTOCOLS = ('PU2PTU', 'GS-232A', 'GS-232B', 'DCU-1', 'DCU-1 (AI1)',
+             'EasyComm II', 'SPID Rot1Prog')
 BAUD_RATES = (300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200)
 
 
 def default_baud(protocol):
-    return 115200 if protocol == 'PU2PTU' else 9600
+    return {'PU2PTU': 115200, 'DCU-1': 4800, 'DCU-1 (AI1)': 4800,
+            'SPID Rot1Prog': 1200}.get(protocol, 9600)
 
 
 @dataclass(frozen=True)
@@ -30,11 +32,11 @@ class SerialSettings:
 
 @dataclass(frozen=True)
 class GsPosition:
-    position: int
+    position: float
 
     @property
     def azimuth(self):
-        return self.position % 360 if self.position > 360 else self.position
+        return self.position % 360 if not 0 <= self.position <= 360 else self.position
 
 
 def parse_gs_position(line, protocol):

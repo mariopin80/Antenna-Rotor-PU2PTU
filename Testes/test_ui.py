@@ -58,7 +58,7 @@ class UserInterfaceTests(unittest.TestCase):
                     app.station_panel.keep_in_beam.set(True)
                     with patch('rotor_pc.n1mm_socket', return_value=listener) as open_default:
                         self.assertTrue(app.station_panel.commit())
-                    open_default.assert_called_once_with(N1MM_PORT)
+                    open_default.assert_called_once_with(N1MM_PORT, "127.0.0.1")
                 self.assertEqual(app.settings_store.load()['serial_config'], SerialSettings('GS-232B', 'COM7', 9600))
                 app.map_panel.station_button.invoke()
                 pump()
@@ -120,8 +120,8 @@ class UserInterfaceTests(unittest.TestCase):
                 self.assertEqual(app.map_panel.beam_radius, 230)
                 canvas = app.map_panel.canvas
                 labels = [canvas.itemcget(item, 'text') for item in canvas.find_all() if canvas.type(item) == 'text']
-                self.assertIn('Short path', labels)
-                self.assertIn('Long path', labels)
+                self.assertIn(app.t('short_path'), labels)
+                self.assertIn(app.t('long_path'), labels)
                 fills = [canvas.itemcget(item, 'fill') for item in canvas.find_withtag('annotation')
                          if canvas.type(item) == 'line']
                 for color in (SHORT_PATH_COLOR, LONG_PATH_COLOR):
@@ -340,7 +340,6 @@ class UserInterfaceTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform=='win32','Consulta WM_GETICON exige Windows')
     def test_windows_title_icons(self):
-        import ctypes
         import tkinter as tk
         from rotor_windows import configure_window
         root=tk.Tk()

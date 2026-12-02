@@ -32,3 +32,6 @@ Sua copia recebeu recursos visuais e metadados do Rotor, com aviso da modificaca
 O codigo executavel e o arquivo pythonw.exe original sao preservados.
 LIEF 0.17.6 e usado somente durante o build (Apache 2.0).
 https://lief.re/
+
+Amateur Radio Country Files (CTY.CSV), Jim Reisert AD1C. Licença MIT.
+https://www.country-files.com/ · pkgs/assets/LICENSE_CTY.txt

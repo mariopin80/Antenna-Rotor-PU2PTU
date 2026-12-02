@@ -1,18 +1,18 @@
-# Rotor PU2PTU — Windows 1.4.3 / Arduino 1.2
+# Rotor PU2PTU — Windows 1.5.0 / Arduino 1.2
 
 Autor: Mario Pin – PU2PTU
 
-O botão **Configurações** dá acesso aos ajustes de estação, comunicação, QRZ.com, N1MM+, memórias e barra lateral. A última seção aberta é retomada ao voltar às configurações durante a mesma execução.
+O botão **Configurações** dá acesso aos ajustes de estação, comunicação, QRZ.com, N1MM+, WSJT-X, Hamlib/Gpredict, memórias e barra lateral. A última seção aberta é retomada ao voltar às configurações durante a mesma execução.
 
 ## Instalar ou atualizar
 
 1. Feche o aplicativo aberto.
 2. Para usar a controladora PU2PTU com **Arduino Uno**, verifique se o firmware é 1.2. O sketch completo está em `Arduino/rotor_1_2/rotor_1_2.ino` e o guia de gravação em `Arduino/GUIA_FIRMWARE_1.2.md`.
-3. Execute **Rotor_PU2PTU_1.4.3_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
+3. Execute **Rotor_PU2PTU_1.5.0_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
 4. Abra pelo atalho **Rotor PU2PTU**. Para experimentar sem Arduino, use **Rotor PU2PTU - Simulacao** no menu Iniciar.
 5. Abra **Configurações → Comunicação**. Selecione o protocolo, a porta serial e a taxa da controladora. Clique **Aplicar configurações** e depois **Conectar**. Feche o Monitor Serial da IDE antes de abrir uma conexão com o Uno.
 
-O instalador inclui Python, Tcl/Tk e as bibliotecas. O perfil **PU2PTU** utiliza o firmware 1.2 com protocolo USB 2, identificação, telemetria e ajuste de PWM a **115200 baud**. Os perfis **GS-232A** e **GS-232B** sugerem **9600 baud** e usam a posição recebida para o azimute e o cone. Ajuste a taxa conforme a controladora. Os perfis GS-232 controlam azimute por comandos de grau inteiro.
+O instalador inclui Python, Tcl/Tk e as bibliotecas. O perfil **PU2PTU** utiliza o firmware 1.2 com protocolo USB 2, identificação, telemetria e ajuste de PWM a **115200 baud**. Os perfis **GS-232A** e **GS-232B** sugerem **9600 baud** e usam a posição recebida para o azimute e o cone. Ajuste a taxa conforme a controladora. Os perfis GS-232 controlam azimute por comandos de grau inteiro. As opções DCU-1, EasyComm II e SPID estão descritas na [tabela de perfis seriais](PROTOCOLO.md#perfis-seriais-de-terceiros).
 
 A pasta inicial é `%LOCALAPPDATA%\Programs\RotorPU2PTU`, por usuário. As configurações anteriores são reutilizadas em `%APPDATA%\RotorPU2PTU`; o desinstalador preserva essa pasta. Não é necessário Python instalado para usar o instalador.
 
@@ -22,7 +22,7 @@ Para executar pelos fontes, instale Python 3.11/3.12 com Tcl/Tk e execute `Windo
 
 A coluna esquerda começa com 390 px na escala padrão. Arraste a divisória para ajustar a largura entre cerca de 260 e 390 px, conforme a escala da tela. O azimute e os botões **ESQ**, **PARAR** e **DIR** ficam na parte fixa. A parte de baixo pode ser rolada. Enquanto você pressiona **ESQ** ou **DIR**, o botão correspondente fica verde.
 
-Em **Configurações → Barra lateral**, escolha quais modos aparecem no painel. As opções são **Ângulo**, **Memórias**, **Grid**, **QRZ.com** e **Mapa**. Desmarcar um modo recolhe seus controles e libera espaço para os demais.
+Em **Configurações → Barra lateral**, escolha quais modos aparecem no painel. As opções são **Ângulo**, **Memórias**, **Grid**, **QRZ.com**, **Prefixo / DXCC** e **Mapa**. Desmarcar um modo recolhe seus controles e libera espaço para os demais.
 
 As pequenas bandeiras no canto inferior direito selecionam inglês (EUA), português (Brasil), espanhol (Espanha), alemão (Alemanha) e russo (Rússia). A troca é imediata e não apaga campos em edição. O idioma fica salvo entre execuções; os códigos do protocolo e os dados da estação independem dele.
 
@@ -35,17 +35,39 @@ Clique **Configurações → Estação** no alto do mapa. O formulário aparece 
 - Grid Maidenhead de 2, 4, 6 ou 8 caracteres, como `GG66dr12`. O cálculo usa o centro da célula.
 - **Abertura total do feixe −3 dB**, de 1° a 360°. Por exemplo, 60° corresponde a ±30° em relação ao centro.
 
+- **Offset de azimute** entre −180° e +180°. O valor é somado à leitura mecânica. Se o rotor indica 350° quando a antena está alinhada com o Norte verdadeiro, use +10°. O programa subtrai o mesmo valor ao calcular a posição mecânica para o rumo solicitado.
+- **Antena bidirecional** desenha dois feixes a 180°. Para ângulos, memórias, comandos do logger e rastreamento TCP, o programa seleciona o menor giro mecânico viável. O apontamento de uma rota SP ou LP e o estacionamento usam o eixo principal.
+- **Azimute de estacionamento** habilita o botão **Estacionar (Park)** quando a controladora está pronta e tem telemetria. Deixe o campo vazio para desativar. **PARAR**, Esc ou controle local interrompem o movimento.
+
 **Aplicar configurações** salva e volta ao mapa. **Cancelar** descarta o rascunho. Se preferir voltar do seletor sem escolher um ponto, clique em **Voltar à configuração**. Abrir a configuração solicita parada e bloqueia comandos de movimento durante a edição.
 
 O Norte fica para cima. A calibração do rotor deve usar Norte verdadeiro para coincidir com o mapa. Configurações da estação, mapa, conexão, N1MM+ e posições salvas ficam em `%APPDATA%\RotorPU2PTU\mapa.json`.
 
 ## Integração com N1MM Logger+
 
-Em **Configurações → N1MM+**, marque **Receber comandos do N1MM+ neste PC**. A **Porta UDP** padrão é `12040`. No N1MM+, ajuste a saída **Rotor** em **Broadcast Data** para `127.0.0.1:12040`. Para usar outra porta, preencha o mesmo número nos dois programas. Se preencher o nome do rotor, use o mesmo valor que estiver em **Rotor Description** no N1MM+.
+Em **Configurações → N1MM+**, habilite a recepção. Para uso no mesmo PC, mantenha `127.0.0.1`. Para outro computador, informe o IPv4 local da máquina ligada ao rotor ou `0.0.0.0` para todas as interfaces. No N1MM+, abra **Configurer → Broadcast Data → Rotor** e informe o destino, por exemplo `192.168.1.20:12040`. O padrão documentado pelo logger é UDP 12040. O campo **Nome do rotor** pode filtrar comandos pelo **Rotor Description**. [Documentação do N1MM+](https://n1mmwp.hamdocs.com/setup/interfacing/#rotator-udp-packet-information)
 
-Na janela de entrada do logger, use **Alt+J** com um indicativo ou rumo, ou escolha **Turn Rotor** no menu de um spot. **Ctrl+Alt+J** envia parada. O Rotor PU2PTU recebe o rumo do logger e usa o perfil serial conectado. [Documentação do N1MM+](https://n1mmwp.hamdocs.com/setup/interfacing/)
+Use **Alt+J** para apontar e **Ctrl+Alt+J** para parar. O painel informa a origem e o último comando aceito pelo filtro. Para devolver posição, preencha o IPv4 da máquina do logger em **IPv4 para enviar posição** e habilite **Display Rotors Responding From Network** no N1MM+. O aplicativo envia `rotorname@rotorheading` em UDP 13010 com a posição medida e corrigida. Use um nome correspondente ao do logger para receber posição mesmo antes do primeiro comando.
 
-A opção **Manter posição se o alvo já estiver no feixe** usa metade da abertura total de −3 dB em cada lado do azimute atual. Por exemplo, com 60° de abertura, um alvo a até 30° do rumo atual mantém a posição. A opção começa desmarcada.
+O campo **Offset de azimute** do Rotor PU2PTU é a referência para os comandos recebidos. Mantenha o offset do rotor no logger em zero. A busca pelo menor giro vale quando a estação está configurada como bidirecional ou o logger envia a flag bidirecional. A opção **Manter posição** usa metade da abertura total em cada lado do eixo de cada lóbulo aplicável.
+
+## Integração com WSJT-X
+
+1. Em **Settings → Reporting** do WSJT-X, informe **UDP Server** e porta. Para o mesmo computador, use `127.0.0.1:2237`.
+2. Habilite a recepção em **Configurações → WSJT-X** com a mesma porta. Se outro receptor UDP usa essa porta na mesma interface, use uma porta livre para o Rotor ou um encaminhador de datagramas.
+3. Selecione a estação DX no WSJT-X. Use **Prévia do destino WSJT-X**, confira a rota e mande apontar. Um grid DX válido tem prioridade. Sem grid, a busca por indicativo pode usar a conta QRZ.com configurada.
+
+O destino vem da mensagem UDP **Status** com os campos DX Call e DX Grid. Decodificações e mensagens repetidas podem atualizar a interface do WSJT-X, mas o rotor se move somente após a confirmação no Rotor PU2PTU. [Especificação UDP do WSJT-X](https://github.com/WSJTX/wsjtx/blob/master/Network/NetworkMessage.hpp)
+
+## Rastrear com Gpredict
+
+1. No Rotor PU2PTU, conecte uma controladora com telemetria ou abra a simulação. Em **Configurações → Hamlib / Gpredict**, habilite `rotctld`. O padrão é TCP `127.0.0.1:4533`.
+2. Em **Edit → Preferences → Interfaces → Rotators** do Gpredict, adicione o host e a porta. Use azimute **0° a 360°** e elevação **0° a 90°** nos controles do Gpredict. Abra **Antenna Control**, selecione o rotor, ajuste o ciclo para 500 ms, clique **Engage** e habilite **Track** para o satélite.
+3. Configure a **Elevação fixa** para o ângulo real de montagem da antena. Essa é a elevação informada ao cliente. O software comanda o eixo de azimute. A tolerância padrão de azimute é 2°. Quando a elevação desejada difere da elevação fixa, o Gpredict pode repetir comandos. O Rotor agrupa as atualizações e só envia um novo movimento quando o azimute muda além da tolerância.
+
+O primeiro cliente a comandar o rastreamento tem prioridade sobre outros clientes TCP e sobre apontamentos do N1MM+. Um comando manual do Rotor, **PARAR**, uma parada do N1MM+ ou uma falha prevalece. Use **Rearmar controle TCP** para retomar após uma suspensão. A perda do cliente ou seis segundos sem uma consulta ou comando do dono do rastreamento solicitam parada. Sessenta segundos sem novo alvo também encerram a sessão de movimento. [Protocolo rotctld e comandos compatíveis](PROTOCOLO.md#servidor-hamlib-rotctld)
+
+Para uso em rede, escolha o IPv4 local da máquina do rotor ou `0.0.0.0` e permita no Firewall do Windows o tráfego **somente no perfil Privado** a partir do IP do aplicativo cliente. Use UDP para N1MM+/WSJT-X e TCP para rotctld. Esses protocolos operam sem autenticação. Mantenha as portas limitadas à rede local, sem redirecionamento no roteador.
 
 ## Velocidade máxima
 
@@ -81,7 +103,7 @@ Use **+ / −** ou a roda do mouse para alterar o zoom até a visão global. Arr
 
 O cone azul acompanha o azimute recebido da controladora. A linha central indica o eixo e a largura representa a abertura total configurada na estação. A opacidade vai de 5% a 60%. **Raio do cone** ajusta o comprimento visual em pixels. Na simulação, o cone segue a posição simulada.
 
-Com um destino válido, a linha azul indica o **short path** pela geodésica WGS84. A linha vermelha indica o **long path** como o arco maior de um grande círculo. A legenda fica no canto inferior direito do mapa.
+Com um destino válido, a linha azul indica o **short path** pela geodésica WGS84. A linha vermelha indica o **long path** como o arco maior de um grande círculo. O percurso selecionado aparece em traço sólido, com destaque na legenda.
 
 ## Apontar por ângulo, grid ou ponto no mapa
 
@@ -91,11 +113,15 @@ Digite um ângulo de 0° a 360° e pressione **APONTAR** ou Enter no campo. Para
 2. Digite um destino Maidenhead de até 8 caracteres e clique **Calcular** para ver o azimute e a distância.
 3. Confira o resultado e clique **APONTAR PARA O GRID**.
 
-Para escolher um ponto no mapa, clique onde quer apontar, confira o azimute e a distância e use **APONTAR PARA O DESTINO**. O apontamento pelo mapa usa o rumo do short path. O cálculo de ângulo e distância também funciona sem internet.
+Para escolher um ponto no mapa, clique onde quer apontar, confira o azimute e a distância e use **APONTAR PARA O DESTINO**. Use o botão **Rota curta (SP) / Rota longa (LP)** para mudar rumo, distância e destaque antes de apontar. Um novo destino começa em SP. As opções de rota também aparecem para grid, QRZ.com, prefixo/DXCC e WSJT-X. O cálculo de ângulo e distância funciona sem internet.
 
 Para configurar ou trocar a conta de busca, abra **Configurações → QRZ.com** e preencha usuário e senha. Clique **Testar conta** para verificar login e acesso à localização pela API XML antes de aplicar. Para trocar só a senha, mantenha o usuário preenchido e digite a nova senha. Para remover a conta, clique **Limpar conta** e aplique. As credenciais ficam em memória durante a execução.
 
 Digite um indicativo em **Destino por indicativo** e clique **Buscar no QRZ**. O QRZ.com pode exigir assinatura para retornar localização pela API. Quando a consulta devolver coordenadas ou grid, confira a estação no mapa e clique **APONTAR PARA O DESTINO**. [Documentação do QRZ.com](https://www.qrz.com/docs/xml/current_spec.html)
+
+Digite um prefixo (por exemplo, `PY2`), parte do nome da entidade ou um código como `DXCC 108` em **Prefixo ou entidade DXCC**. Use **Calcular** ou escolha o resultado na lista. Para uma consulta ambígua, como `3D2`, selecione a entidade antes de confirmar o apontamento. As coordenadas representam uma referência aproximada da entidade.
+
+A base offline inclui **CTY.CSV** do projeto Amateur Radio Country Files, mantido por Jim Reisert, AD1C. Para atualizá-la, baixe o `cty.csv` na fonte, salve em `%APPDATA%\RotorPU2PTU\cty.csv` e reabra o programa. O aplicativo usa a base incluída quando o arquivo personalizado estiver ausente ou inválido. [Country Files](https://www.country-files.com/) · [Licença MIT da base](Windows/assets/LICENSE_CTY.txt)
 
 Em **Configurações → Memórias**, edite o azimute e um nome de até sete caracteres para cada posição. Para memorizar a direção atual pelo painel, clique **Gravar posição atual** e escolha um dos seis botões. Em operação normal, clique em um botão preenchido para apontar para a memória correspondente.
 
@@ -118,7 +144,10 @@ O instalador mantém o host `Python/Rotor_PU2PTU.exe`, ícone próprio nos atalh
 | `Windows/rotor_map.py` | Mapa, configuração e cache |
 | `Windows/rotor_geo.py` | Grid, projeção e geodésicas |
 | `Windows/rotor_gs232.py` | Perfis seriais e leitura de posição GS-232 |
-| `Windows/rotor_network.py` | Mensagens N1MM+ e consulta QRZ.com |
+| `Windows/rotor_serial_profiles.py` | Comandos e respostas dos perfis seriais de terceiros |
+| `Windows/rotor_network.py` | Mensagens N1MM+ e WSJT-X e consulta QRZ.com |
+| `Windows/rotor_rotctld.py` | Servidor TCP Hamlib |
+| `Windows/rotor_pointing.py` e `Windows/rotor_dxcc.py` | Conversão mecânica e consulta offline DXCC |
 | `Windows/rotor_windows.py` | Identidade e ícones nativos |
 | `Arduino/rotor_1_2/rotor_1_2.ino` | Firmware completo desta versão |
 | `Arduino/GUIA_FIRMWARE_1.2.md` | Ligações, operação local e ensaio |
