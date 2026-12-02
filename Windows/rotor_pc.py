@@ -1,4 +1,4 @@
-"""Rotor PU2PTU 1.4.2. Python 3.11+ / Tk / pySerial 3.5.
+"""Rotor PU2PTU 1.4.3. Python 3.11+ / Tk / pySerial 3.5.
 Controle de movimento no Arduino; Windows envia comandos e acompanha estado.
 Execute --simular para experimentar sem hardware. Nao substitui ensaio real.
 """
@@ -33,8 +33,10 @@ from PIL import ImageTk
 
 PWM_LEVELS = (70, 90, 110, 140, 175, 220)
 
-VERSION = "1.4.2"
+VERSION = "1.4.3"
 FIRMWARE_VERSION = "1.2"
+SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH = 260, 390
+SETTINGS_MAX_WIDTH, MAP_MIN_WIDTH = 760, 340
 INITIAL_SPEED_DEADLINE = 2.5
 INITIAL_SPEED_RETRY = .5
 MODES = {0: "Parado", 1: "Botões físicos", 2: "Manual pelo computador",
@@ -463,11 +465,13 @@ class RotorApp:
         self.lookup_results = queue.Queue()
         self.lookup_id = 0
         self.lookup_busy = False
+        self.lookup_is_test = False
         self.lookup_status = ''
         self.localized = []
         self.log_entries = deque(maxlen=100)
         self.target_error = None
         self.sidebar_width = int(self.map_settings['sidebar_width'])
+        self.display_scale = root.winfo_fpixels('1i') / 96
         self.angle = tk.StringVar()
         self.connection_text, self.azimuth_text = tk.StringVar(), tk.StringVar(value='—°')
         self.cardinal_text, self.motion_text = tk.StringVar(), tk.StringVar()
@@ -548,8 +552,11 @@ class RotorApp:
         self.map_panel.grid(row=0,column=0,sticky='nsew')
         self.station_panel=StationPanel(self.right_host,self.font_family,self.t,
                                       self.apply_station_settings,self.close_station,
-                                      self.choose_station_on_map,self.available_ports)
-        self.station_panel.grid(row=0,column=0,sticky='nsew');self.station_panel.grid_remove()
+                                      self.choose_station_on_map,self.available_ports,self.test_qrz_account)
+        self.station_panel.pack_propagate(False)
+        self.station_panel.grid(row=0,column=0,sticky='nsw');self.station_panel.grid_remove()
+        self.settings_max_width = round(SETTINGS_MAX_WIDTH * self.display_scale)
+        self.right_host.bind('<Configure>', self._resize_settings)
         self._label(header,'ROTOR · PU2PTU',size=16,anchor='w',wraplength=240).pack(fill='x')
         self._label(header,'subtitle',size=10,color=MUTED,anchor='w',wraplength=240).pack(fill='x',pady=(0,6))
         self.connect_button=self._button(header,'connect',self.toggle_connection)
@@ -580,9 +587,14 @@ class RotorApp:
         azimuth_font = tkfont.Font(root=self.root, font=azimuth_label.cget('font'))
         button_font = tkfont.Font(root=self.root, font=self.stop_button.cget('font'))
         button_text = max(button_font.measure(label) for key in ('left', 'stop', 'right') for label in TEXT[key])
-        minimum = max(255, azimuth_font.measure('359.9°') + 40, 3 * (button_text + 15) + 24)
-        self.body.add(self.left_panel, width=max(minimum, self.sidebar_width), minsize=minimum, stretch='never')
-        self.body.add(self.right_host, minsize=340, stretch='always')
+        self.sidebar_min_width = max(round(SIDEBAR_MIN_WIDTH * self.display_scale),
+                                     azimuth_font.measure('359.9°') + 40, 3 * (button_text + 15) + 24)
+        self.sidebar_max_width = max(self.sidebar_min_width, round(SIDEBAR_MAX_WIDTH * self.display_scale))
+        self.sidebar_width = min(self.sidebar_max_width, max(self.sidebar_min_width, self.sidebar_width))
+        self.body.add(self.left_panel, width=self.sidebar_width, minsize=self.sidebar_min_width, stretch='never')
+        self.body.add(self.right_host, minsize=MAP_MIN_WIDTH, stretch='always')
+        self.root.minsize(max(980, self.sidebar_min_width + MAP_MIN_WIDTH + int(self.body.cget('sashwidth'))), 720)
+        self.body.bind('<Configure>', self._limit_sidebar)
         self.body.bind('<ButtonRelease-1>', lambda event: self.root.after_idle(self.save_sidebar_width), add='+')
         header.bind('<Configure>', self._resize_left)
         self.speed_panel=tk.Frame(frame,bg=BG)
@@ -615,10 +627,14 @@ class RotorApp:
         memories.pack(fill='x',pady=(3,0))
         memories.columnconfigure((0,1,2),weight=1,uniform='presets')
         self.preset_buttons=[]
+        self.preset_font = tkfont.Font(root=self.root, family=self.font_family, size=9, weight='bold')
+        self.preset_layout = None
         for index in range(PRESET_COUNT):
             button=self._button(memories,str(index+1),lambda slot=index:self.use_preset(slot))
-            button.grid(row=index//3,column=index%3,sticky='ew',padx=1,pady=1)
+            button.configure(font=self.preset_font, width=1, height=2)
+            button.grid(row=index//3,column=index%3,sticky='nsew',padx=1,pady=1)
             self.preset_buttons.append(button)
+        memories.rowconfigure((0, 1), minsize=self.preset_buttons[0].winfo_reqheight() + 2)
         self.save_preset_button=self._button(presets,'preset_save',self.toggle_preset_save,wraplength=208)
         self.save_preset_button.pack(fill='x',pady=(3,6))
         grid_block = self.pointing_blocks['grid']
@@ -672,11 +688,37 @@ class RotorApp:
             marker=tk.Frame(wrapper,height=2,bg=BG);marker.pack(fill='x')
             self.flag_buttons[language]=(button,marker)
 
+    def _limit_sidebar(self, event):
+        # O mínimo do mapa também limita o avanço da divisória para a direita.
+        minimum = max(MAP_MIN_WIDTH, event.width - self.sidebar_max_width - int(self.body.cget('sashwidth')))
+        if int(self.body.panecget(self.right_host, 'minsize')) != minimum:
+            self.body.paneconfigure(self.right_host, minsize=minimum)
+
+    def _resize_settings(self, event):
+        self.station_panel.configure(width=min(self.settings_max_width, event.width))
+
+    def _fit_preset_labels(self, width):
+        # Margens do grid e do botão, incluindo o contorno de foco.
+        available = width // 3 - 10
+        if available < 1:
+            return
+        labels = tuple(line for button in self.preset_buttons for line in button.cget('text').splitlines())
+        layout = (available, labels)
+        if layout == self.preset_layout:
+            return
+        self.preset_layout = layout
+        size = 9
+        self.preset_font.configure(size=size)
+        while size > 5 and max(map(self.preset_font.measure, labels), default=0) > available:
+            size -= 1
+            self.preset_font.configure(size=size)
+
     def _resize_left(self,event=None):
         if self.closing:return
         width=self.left_canvas.winfo_width()
         if width<=1:return
         self.left_canvas.itemconfigure(self.left_window,width=width)
+        self._fit_preset_labels(width - 24)
         # A barra de rolagem também ocupa espaço: faça os textos quebrarem
         # dentro da largura útil, inclusive nas traduções mais compridas.
         def wrap_labels(parent, available):
@@ -695,7 +737,7 @@ class RotorApp:
 
     def save_sidebar_width(self):
         if not self.closing:
-            self.sidebar_width = self.left_panel.winfo_width()
+            self.sidebar_width = min(self.sidebar_max_width, max(self.sidebar_min_width, self.left_panel.winfo_width()))
             self.map_changed()
 
     def set_window_icon(self):
@@ -957,21 +999,41 @@ class RotorApp:
             return 'break'
         self.callsign.set(call)
         self.grid_destination.set('')
-        request_id, client = self.lookup_id, self.qrz
-        self.lookup_busy = True
         self.set_lookup_status('qrz_loading')
+        self.start_lookup(self.qrz, call)
+        return 'break'
+
+    def test_qrz_account(self):
+        if not self.settings_open or self.lookup_busy:
+            return
+        panel = self.station_panel
+        try:
+            credentials = panel.qrz_credentials()
+        except ValueError as exc:
+            panel.set_qrz_test_status(str(exc))
+            return
+        client = self.qrz if credentials is None else (QrzClient(*credentials) if credentials[0] else None)
+        if client is None:
+            panel.set_qrz_test_status('qrz_need_both')
+            return
+        panel.set_qrz_test_status('qrz_testing')
+        self.start_lookup(client, None, account_test=True)
+
+    def start_lookup(self, client, call, *, account_test=False):
+        request_id = self.station_panel.qrz_revision if account_test else self.lookup_id
+        self.lookup_busy = True
+        self.lookup_is_test = account_test
         self._update_enabled()
 
         def lookup():
             try:
-                target = client.find(call)
+                target = client.test_account() if account_test else client.find(call)
             except ValueError as exc:
                 self.lookup_results.put((request_id, client, None, str(exc)))
             else:
                 self.lookup_results.put((request_id, client, target, ''))
 
         threading.Thread(target=lookup, daemon=True).start()
-        return 'break'
 
     def poll_lookup(self):
         if not self.lookup_busy:
@@ -981,7 +1043,11 @@ class RotorApp:
         except queue.Empty:
             return
         self.lookup_busy = False
-        if client is self.qrz:
+        account_test, self.lookup_is_test = self.lookup_is_test, False
+        if account_test:
+            if self.settings_open and request_id == self.station_panel.qrz_revision:
+                self.station_panel.set_qrz_test_status(error or 'qrz_test_ok')
+        elif client is self.qrz:
             if error == 'qrz_auth':
                 self.qrz_auth_failed = True
                 if self.settings_open:
@@ -995,11 +1061,17 @@ class RotorApp:
     def render_presets(self, allow):
         if not allow:
             self.saving_preset = False
+        labels_changed = False
         entries = zip(self.preset_buttons, self.map_settings['presets'], self.map_settings['preset_names'])
         for index, (button, angle, name) in enumerate(entries, start=1):
             label = '—' if angle is None else f'{angle:.1f}°'
-            button.configure(text=f'{name}\n{label}' if name else f'{index}  {label}',
-                             state='normal' if allow and (self.saving_preset or angle is not None) else 'disabled')
+            text = f'{name or index}\n{label}'
+            if button.cget('text') != text:
+                button.configure(text=text)
+                labels_changed = True
+            button.configure(state='normal' if allow and (self.saving_preset or angle is not None) else 'disabled')
+        if labels_changed:
+            self._fit_preset_labels(self.left_canvas.winfo_width() - 24)
         self.save_preset_button.configure(
             text=self.t('cancel' if self.saving_preset else 'preset_save'),
             state='normal' if allow else 'disabled')
@@ -1125,6 +1197,7 @@ class RotorApp:
         self.grid_move_button.configure(state='normal' if allow and self.visible_target() else 'disabled')
         self.calculate_button.configure(state='normal' if modes['grid'] and not self.settings_open else 'disabled')
         self.lookup_button.configure(state='normal' if modes['qrz'] and not (self.settings_open or self.lookup_busy) else 'disabled')
+        self.station_panel.qrz_test_button.configure(state='disabled' if self.lookup_busy else 'normal')
         self.stop_button.configure(state='normal' if connected else 'disabled')
         self.speed_combo.configure(state='readonly' if allow and self.uses_pu2ptu() else 'disabled')
         wait=self.closing_link is not None and self.closing_link.thread.is_alive()

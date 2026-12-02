@@ -117,7 +117,7 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(settings['n1mm_port'], 12040)
             self.assertTrue(all(settings['pointing_modes'].values()))
             settings['n1mm_port'] = 12041
-            settings['preset_names'][2] = 'JA-10'
+            settings['preset_names'][2] = 'JA10DXZ'
             settings['pointing_modes']['qrz'] = False
             store.save(settings)
             self.assertEqual(store.load(), settings)

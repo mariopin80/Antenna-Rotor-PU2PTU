@@ -1,4 +1,4 @@
-# Rotor PU2PTU — Windows 1.4.2 / Arduino 1.2
+# Rotor PU2PTU — Windows 1.4.3 / Arduino 1.2
 
 Autor: Mario Pin – PU2PTU
 
@@ -8,7 +8,7 @@ O botão **Configurações** dá acesso aos ajustes de estação, comunicação,
 
 1. Feche o aplicativo aberto.
 2. Para usar a controladora PU2PTU com **Arduino Uno**, verifique se o firmware é 1.2. O sketch completo está em `Arduino/rotor_1_2/rotor_1_2.ino` e o guia de gravação em `Arduino/GUIA_FIRMWARE_1.2.md`.
-3. Execute **Rotor_PU2PTU_1.4.2_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
+3. Execute **Rotor_PU2PTU_1.4.3_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
 4. Abra pelo atalho **Rotor PU2PTU**. Para experimentar sem Arduino, use **Rotor PU2PTU - Simulacao** no menu Iniciar.
 5. Abra **Configurações → Comunicação**. Selecione o protocolo, a porta serial e a taxa da controladora. Clique **Aplicar configurações** e depois **Conectar**. Feche o Monitor Serial da IDE antes de abrir uma conexão com o Uno.
 
@@ -20,7 +20,7 @@ Para executar pelos fontes, instale Python 3.11/3.12 com Tcl/Tk e execute `Windo
 
 ## Painel de comandos e idiomas
 
-A coluna esquerda começa com 390 px. Arraste a divisória para ajustar a largura. O azimute e os botões **ESQ**, **PARAR** e **DIR** ficam na parte fixa. A parte de baixo pode ser rolada. Enquanto você pressiona **ESQ** ou **DIR**, o botão correspondente fica verde.
+A coluna esquerda começa com 390 px na escala padrão. Arraste a divisória para ajustar a largura entre cerca de 260 e 390 px, conforme a escala da tela. O azimute e os botões **ESQ**, **PARAR** e **DIR** ficam na parte fixa. A parte de baixo pode ser rolada. Enquanto você pressiona **ESQ** ou **DIR**, o botão correspondente fica verde.
 
 Em **Configurações → Barra lateral**, escolha quais modos aparecem no painel. As opções são **Ângulo**, **Memórias**, **Grid**, **QRZ.com** e **Mapa**. Desmarcar um modo recolhe seus controles e libera espaço para os demais.
 
@@ -93,11 +93,11 @@ Digite um ângulo de 0° a 360° e pressione **APONTAR** ou Enter no campo. Para
 
 Para escolher um ponto no mapa, clique onde quer apontar, confira o azimute e a distância e use **APONTAR PARA O DESTINO**. O apontamento pelo mapa usa o rumo do short path. O cálculo de ângulo e distância também funciona sem internet.
 
-Para configurar ou trocar a conta de busca, abra **Configurações → QRZ.com**, preencha usuário e senha e clique **Aplicar configurações**. Para trocar só a senha, mantenha o usuário preenchido e digite a nova senha. Para remover a conta, clique **Limpar conta** e aplique. As credenciais ficam em memória durante a execução.
+Para configurar ou trocar a conta de busca, abra **Configurações → QRZ.com** e preencha usuário e senha. Clique **Testar conta** para verificar login e acesso à localização pela API XML antes de aplicar. Para trocar só a senha, mantenha o usuário preenchido e digite a nova senha. Para remover a conta, clique **Limpar conta** e aplique. As credenciais ficam em memória durante a execução.
 
 Digite um indicativo em **Destino por indicativo** e clique **Buscar no QRZ**. O QRZ.com pode exigir assinatura para retornar localização pela API. Quando a consulta devolver coordenadas ou grid, confira a estação no mapa e clique **APONTAR PARA O DESTINO**. [Documentação do QRZ.com](https://www.qrz.com/docs/xml/current_spec.html)
 
-Em **Configurações → Memórias**, edite o azimute e um nome de até cinco caracteres para cada posição. Para memorizar a direção atual pelo painel, clique **Gravar posição atual** e escolha um dos seis botões. Em operação normal, clique em um botão preenchido para apontar para a memória correspondente.
+Em **Configurações → Memórias**, edite o azimute e um nome de até sete caracteres para cada posição. Para memorizar a direção atual pelo painel, clique **Gravar posição atual** e escolha um dos seis botões. Em operação normal, clique em um botão preenchido para apontar para a memória correspondente.
 
 ESQ/DIR giram enquanto pressionados. Soltar, retirar o mouse ou perder o foco solicita a parada. PARAR e Esc também solicitam a parada. As setas esquerda e direita comandam giro manual quando o foco está em um dos três botões de movimento. Na controladora PU2PTU, o firmware aplica limites, escolha do caminho mecânico, rampas e tempo máximo.
 

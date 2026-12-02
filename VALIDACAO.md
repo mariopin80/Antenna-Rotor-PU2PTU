@@ -1,3 +1,13 @@
+# Validação — Windows 1.4.3 / Arduino 1.2 — 02/12/2026
+
+- 55 testes Python passaram em Linux com Tk e simulação. O teste de ícones com `WM_GETICON` exige Windows.
+- O teste de conta do QRZ.com cobriu login aceito, bloqueio de acesso XML, resposta sem localização, credenciais recusadas e falha de certificado com respostas simuladas. O teste também conferiu o uso das credenciais do formulário antes de aplicar e o descarte da resposta se os campos forem editados durante a consulta.
+- A geometria foi verificada em 100%, 125% e 150%. Os testes cobriram limites da divisória, restauração da largura, dimensões das configurações e dos campos de memória e leitura de nomes de sete caracteres nos botões.
+- 25 cenários do firmware Arduino passaram com entradas e saídas simuladas.
+- O instalador x64 passou pela extração com 7-Zip, pelo confronto dos fontes empacotados e pela verificação do runtime, do Truststore, dos metadados de versão e do SHA-256.
+
+---
+
 # Validação — Windows 1.4.2 / Arduino 1.2 — 01/12/2026
 
 - 53 testes Python passaram em Linux com Tk, simulação e portas seriais virtuais. O teste de ícones com `WM_GETICON` exige Windows.

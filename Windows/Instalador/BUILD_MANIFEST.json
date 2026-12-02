@@ -1,15 +1,16 @@
 {
-  "installer": "Rotor_PU2PTU_1.4.2_Setup_x64.exe",
-  "sha256": "2149b61e350025ac6d54d01d7ea39f6124c21100609d80e0b4e51d397a76dd2f",
-  "size_bytes": 16203567,
+  "installer": "Rotor_PU2PTU_1.4.3_Setup_x64.exe",
+  "sha256": "de8711022fd2886d8fdef29527c6dff3bdb10f8199986ad3bef5b7e52269f051",
+  "size_bytes": 16221122,
   "runtime": "CPython 3.12.10 Windows x64 + Tcl/Tk oficial",
   "application_host": "Python/Rotor_PU2PTU.exe",
-  "application_host_sha256": "a1f48d23f57bf98381592fd5164f639c324df9cd35d70a7086fd0caa7e06f2a7",
+  "application_host_sha256": "ee89e44932e73b2a59e0bb95809f2aed6d1e7423f98bc220f605f80da838b0d4",
   "inputs_sha256": {
     "python-3.12.10-embed-amd64.zip": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
     "tcltk.msi": "55c96ffad69b1c834aa52e11b9ce41637a178ba6ad6607e83956044834276e2a",
     "pyserial-3.5-py2.py3-none-any.whl": "c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0",
     "geographiclib-2.1-py3-none-any.whl": "e2a873b9b9e7fc38721ad73d5f4e6c9ed140d428a339970f505c07056997d40b",
-    "pillow-12.3.0-cp312-cp312-win_amd64.whl": "a2b55dd6b2a4c4b7d87ffa56bdb33fdc5fdb9a462173861a7bc097f17d91cb09"
+    "pillow-12.3.0-cp312-cp312-win_amd64.whl": "a2b55dd6b2a4c4b7d87ffa56bdb33fdc5fdb9a462173861a7bc097f17d91cb09",
+    "truststore-0.10.5-py3-none-any.whl": "9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c"
   }
 }
