@@ -1,4 +1,5 @@
 name: Publish Rotor PU2PTU v1.5.0
+run-name: Publicar Rotor PU2PTU v1.5.0
 
 on:
   push:
@@ -150,11 +151,12 @@ jobs:
           rotor_setup="$RUNNER_TEMP/$ROTOR_FILENAME"
           if gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             test "$(gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)" = "$ROTOR_COMMIT"
-            test "$(gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+            rotor_draft="$(gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
           else
             gh release create "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" \
               --target "$ROTOR_COMMIT" --title "Rotor PU2PTU $ROTOR_TAG" \
               --notes-file "$RUNNER_TEMP/rotor-release-notes.md" --draft
+            rotor_draft=true
           fi
 
           if ! gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
@@ -166,6 +168,8 @@ jobs:
           gh release download "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern "$ROTOR_FILENAME" --dir "$RUNNER_TEMP/rotor-download"
           cmp "$rotor_setup" "$RUNNER_TEMP/rotor-download/$ROTOR_FILENAME"
-          gh release edit "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" \
-            --notes-file "$RUNNER_TEMP/rotor-release-notes.md" --draft=false --latest
+          if [ "$rotor_draft" = true ]; then
+            gh release edit "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" \
+              --notes-file "$RUNNER_TEMP/rotor-release-notes.md" --draft=false --latest
+          fi
           gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets
