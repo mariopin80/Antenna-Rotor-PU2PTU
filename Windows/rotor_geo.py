@@ -21,6 +21,14 @@ def number(value, minimum, maximum, label):
     return result
 
 
+def parse_angle(text: str) -> float:
+    """Aceita vírgula decimal e limita o ângulo ao curso de 0° a 360°."""
+    value = float(text.strip().replace(',', '.'))
+    if not math.isfinite(value) or not 0 <= value <= 360:
+        raise ValueError('Informe um ângulo de 0° a 360°.')
+    return value
+
+
 def locator_center(text):
     """Centro da célula Maidenhead, da precisão de campo à estendida."""
     grid = str(text).strip().upper()

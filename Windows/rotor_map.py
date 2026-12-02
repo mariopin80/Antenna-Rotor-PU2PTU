@@ -21,8 +21,9 @@ from rotor_i18n import Translator, LANGUAGES
 from PIL import Image, ImageDraw, ImageTk
 from rotor_geo import (MAX_LAT, MAX_LOCATOR_LENGTH, MAX_ZOOM, TILE_SIZE, MapView, Station, bearing_distance,
                        bearing_tip, canonical_locator, cone_polygon, fit_view, fit_zoom,
-                       geodesic_path, locator_center, long_geodesic_path, number, world_latlon, world_pixel)
+                       geodesic_path, locator_center, long_geodesic_path, number, parse_angle, world_latlon, world_pixel)
 from rotor_gs232 import BAUD_RATES, PROTOCOLS, SerialSettings, default_baud
+from rotor_network import N1MM_PORT, parse_udp_port
 
 BG = '#111820'
 PANEL = '#1c2834'
@@ -35,7 +36,9 @@ SIDEBAR_WIDTH = 390
 DEFAULT_CONE_RADIUS = 120
 MIN_CONE_RADIUS, MAX_CONE_RADIUS = 30, 500
 PRESET_COUNT = 6
-SHORT_PATH_COLOR, LONG_PATH_COLOR = '#b15b03', '#773b96'
+PRESET_NAME_LIMIT = 5
+POINTING_MODES = ('angle', 'presets', 'grid', 'qrz', 'map')
+SHORT_PATH_COLOR, LONG_PATH_COLOR = '#1674d1', '#d32f3f'
 
 
 def data_directory():
@@ -53,8 +56,9 @@ class SettingsStore:
                    'view': None, 'sidebar_width': SIDEBAR_WIDTH, 'target_grid': '',
                    'target_point': None, 'target_label': '', 'language': 'pt',
                    'cone_radius': DEFAULT_CONE_RADIUS, 'serial_config': SerialSettings(),
-                   'n1mm_enabled': False, 'n1mm_name': '', 'keep_in_beam': False,
-                   'presets': [None] * PRESET_COUNT}
+                   'n1mm_enabled': False, 'n1mm_name': '', 'n1mm_port': N1MM_PORT, 'keep_in_beam': False,
+                   'presets': [None] * PRESET_COUNT, 'preset_names': [''] * PRESET_COUNT,
+                   'pointing_modes': dict.fromkeys(POINTING_MODES, True)}
         try:
             d = json.loads(self.path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
@@ -66,6 +70,10 @@ class SettingsStore:
         default['serial_config'] = SerialSettings.load(d.get('serial_config'))
         for key in ('n1mm_enabled', 'keep_in_beam'):
             default[key] = d.get(key) is True
+        try:
+            default['n1mm_port'] = parse_udp_port(d.get('n1mm_port', N1MM_PORT))
+        except ValueError:
+            pass
         for key, size in (('n1mm_name', 64), ('target_label', 24)):
             if isinstance(d.get(key), str):
                 default[key] = d[key].strip()[:size]
@@ -75,6 +83,15 @@ class SettingsStore:
                     default['presets'][index] = number(angle, 0, 360, 'Azimute')
                 except ValueError:
                     pass
+        if isinstance(d.get('preset_names'), list):
+            for index, name in enumerate(d['preset_names'][:PRESET_COUNT]):
+                if isinstance(name, str):
+                    default['preset_names'][index] = name.strip()[:PRESET_NAME_LIMIT]
+        modes = d.get('pointing_modes')
+        if isinstance(modes, dict):
+            for mode in POINTING_MODES:
+                if isinstance(modes.get(mode), bool):
+                    default['pointing_modes'][mode] = modes[mode]
         try:
             v = d.get('station')
             if isinstance(v, dict):
@@ -270,7 +287,10 @@ class StationPanel(tk.Frame):
         self.grid_value, self.opening_value = tk.StringVar(), tk.StringVar()
         self.protocol, self.port, self.baud = tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.n1mm_enabled, self.keep_in_beam = tk.BooleanVar(), tk.BooleanVar()
-        self.n1mm_name = tk.StringVar()
+        self.n1mm_name, self.n1mm_port = tk.StringVar(), tk.StringVar()
+        self.preset_angles = [tk.StringVar() for _ in range(PRESET_COUNT)]
+        self.preset_names = [tk.StringVar() for _ in range(PRESET_COUNT)]
+        self.pointing_modes = {mode: tk.BooleanVar() for mode in POINTING_MODES}
         self.qrz_user, self.qrz_password, self.qrz_feedback = tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.original_qrz_user = ''
         self.qrz_status = 'qrz_not_configured'
@@ -299,7 +319,8 @@ class StationPanel(tk.Frame):
         self.section_buttons = {}
         self.section = 'station'
         for index, (section, key) in enumerate((('station', 'station_tab'), ('connection', 'connection_tab'),
-                                                ('qrz', 'qrz_tab'), ('n1mm', 'n1mm_tab'))):
+                                                ('qrz', 'qrz_tab'), ('n1mm', 'n1mm_tab'),
+                                                ('presets', 'presets_tab'), ('sidebar', 'sidebar_tab'))):
             widget = tk.Button(navigation, text=self.t(key), command=lambda name=section: self.select_section(name),
                                bg=PANEL, fg=FG, activebackground='#344c61', activeforeground=FG,
                                bd=0, padx=8, pady=6, font=(font, 10))
@@ -314,6 +335,8 @@ class StationPanel(tk.Frame):
         connection = self.sections['connection']
         qrz = self.sections['qrz']
         n1mm = self.sections['n1mm']
+        presets = self.sections['presets']
+        sidebar = self.sections['sidebar']
         box.columnconfigure((0, 1), weight=1, uniform='coordinates')
         wrapped = []
 
@@ -403,16 +426,47 @@ class StationPanel(tk.Frame):
                                          font=(font, 10), anchor='w', justify='left')
         self.qrz_status_label.pack(fill='x', pady=(5, 0))
 
-        for key, variable in (('n1mm_enable', self.n1mm_enabled), ('n1mm_beam', self.keep_in_beam)):
-            widget = tk.Checkbutton(n1mm, text=self.t(key), variable=variable,
+        def checkbutton(page, key, variable):
+            widget = tk.Checkbutton(page, text=self.t(key), variable=variable,
                                     bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG,
                                     activeforeground=FG, font=(font, 10), anchor='w', justify='left')
             widget.pack(fill='x', pady=(6, 0))
             self.localized.append((widget, key))
             widget.bind('<Configure>', lambda event: event.widget.configure(wraplength=max(100, event.width - 28)))
+            return widget
+
+        checkbutton(n1mm, 'n1mm_enable', self.n1mm_enabled)
+        checkbutton(n1mm, 'n1mm_beam', self.keep_in_beam)
+        field_label(n1mm, 'n1mm_port')
+        self.n1mm_port_entry = ttk.Entry(n1mm, textvariable=self.n1mm_port, width=8)
+        self.n1mm_port_entry.pack(anchor='w')
+        self.n1mm_port_entry.bind('<Return>', lambda event: self.commit())
         field_label(n1mm, 'n1mm_name')
-        self.n1mm_name_entry = ttk.Entry(n1mm, textvariable=self.n1mm_name, width=18)
-        self.n1mm_name_entry.pack(anchor='w', pady=(0, 5))
+        ttk.Entry(n1mm, textvariable=self.n1mm_name, width=18).pack(anchor='w', pady=(0, 5))
+
+        presets.columnconfigure((1, 2), weight=1, uniform='presets')
+        for column, key in enumerate(('preset_angle', 'preset_name'), start=1):
+            widget = tk.Label(presets, text=self.t(key), bg=BG, fg=MUTED, font=(font, 10),
+                              anchor='w', justify='left')
+            widget.grid(row=0, column=column, sticky='ew', padx=(0, 6))
+            widget.bind('<Configure>', lambda event: event.widget.configure(wraplength=max(55, event.width)))
+            self.localized.append((widget, key))
+        limit_name = (self.register(lambda value: len(value) <= PRESET_NAME_LIMIT), '%P')
+        for row, (angle, name) in enumerate(zip(self.preset_angles, self.preset_names), start=1):
+            tk.Label(presets, text=str(row), bg=BG, fg=FG, font=(font, 10)).grid(row=row, column=0, padx=(0, 8))
+            angle_entry = ttk.Entry(presets, textvariable=angle, width=8)
+            name_entry = ttk.Entry(presets, textvariable=name, width=8, validate='key', validatecommand=limit_name)
+            for column, widget in enumerate((angle_entry, name_entry), start=1):
+                widget.grid(row=row, column=column, sticky='ew', padx=(0, 6), pady=3)
+                widget.bind('<Return>', lambda event: self.commit())
+            if row == 1:
+                self.first_preset_entry = angle_entry
+
+        field_label(sidebar, 'pointing_modes')
+        for mode, key in zip(POINTING_MODES, ('pointing_angle', 'presets_tab', 'pointing_grid', 'qrz_tab', 'pointing_map')):
+            widget = checkbutton(sidebar, key, self.pointing_modes[mode])
+            if mode == 'angle':
+                self.first_mode_checkbox = widget
 
         footer = tk.Frame(self, bg=BG)
         footer.pack(side='bottom', fill='x')
@@ -473,7 +527,8 @@ class StationPanel(tk.Frame):
     def focus_section(self):
         control = {'station': self.name_entry, 'connection': self.port_combo,
                    'qrz': self.qrz_password_entry if self.qrz_user.get() else self.qrz_user_entry,
-                   'n1mm': self.n1mm_name_entry}[self.section]
+                   'n1mm': self.n1mm_port_entry, 'presets': self.first_preset_entry,
+                   'sidebar': self.first_mode_checkbox}[self.section]
         control.focus_set()
 
     def load(self, station, opening, settings, *, section=None, qrz_user='', qrz_status='qrz_not_configured'):
@@ -491,6 +546,13 @@ class StationPanel(tk.Frame):
         self.n1mm_enabled.set(settings['n1mm_enabled'])
         self.keep_in_beam.set(settings['keep_in_beam'])
         self.n1mm_name.set(settings['n1mm_name'])
+        self.n1mm_port.set(str(settings['n1mm_port']))
+        for field, angle in zip(self.preset_angles, settings['presets']):
+            field.set('' if angle is None else str(angle))
+        for field, name in zip(self.preset_names, settings['preset_names']):
+            field.set(name)
+        for mode, variable in self.pointing_modes.items():
+            variable.set(settings['pointing_modes'][mode])
         self.original_qrz_user = qrz_user
         self.qrz_user.set(qrz_user)
         self.qrz_password.set('')
@@ -519,8 +581,7 @@ class StationPanel(tk.Frame):
         for widget, key in self.localized:
             widget.configure(text=self.t(key))
         self.set_qrz_status(self.qrz_status)
-        if self.last_error:
-            self.error_text.set(self.t.error(self.last_error))
+        self.render_error()
 
     def update_mode(self):
         coords = self.mode.get() == 'coords'
@@ -529,7 +590,21 @@ class StationPanel(tk.Frame):
         for widget in self.grid_widgets:
             (widget.grid_remove if coords else widget.grid)()
         self.last_error = None
-        self.error_text.set('')
+        self.render_error()
+
+    def render_error(self):
+        if self.last_error:
+            message, values = self.last_error
+            self.error_text.set(self.t.error(message, **values))
+        else:
+            self.error_text.set('')
+
+    def show_error(self, section, message, **values):
+        self.select_section(section)
+        self.focus_section()
+        self.last_error = str(message), values
+        self.render_error()
+        return False
 
     def set_coordinates(self, lat, lon):
         self.lat.set(f'{lat:.6f}')
@@ -555,23 +630,34 @@ class StationPanel(tk.Frame):
                 station = Station.from_values(self.name.get(), self.lat.get(), self.lon.get())
             opening = number(self.opening_value.get(), 1, 360, 'Abertura do feixe')
         except ValueError as exc:
-            self.select_section('station')
-            self.last_error = str(exc)
-            self.error_text.set(self.t.error(self.last_error))
-            return False
+            return self.show_error('station', exc)
         try:
             credentials = self.qrz_credentials()
         except ValueError as exc:
-            self.select_section('qrz')
-            self.focus_section()
-            self.last_error = str(exc)
-            self.error_text.set(self.t.error(self.last_error))
-            return False
+            return self.show_error('qrz', exc)
+        try:
+            port = parse_udp_port(self.n1mm_port.get())
+        except ValueError as exc:
+            return self.show_error('n1mm', exc)
+        angles, names = [], []
+        for slot, (angle, name) in enumerate(zip(self.preset_angles, self.preset_names), start=1):
+            value = angle.get().strip()
+            try:
+                angles.append(parse_angle(value) if value else None)
+            except ValueError:
+                return self.show_error('presets', 'preset_invalid_angle', slot=slot)
+            name = name.get().strip()
+            if len(name) > PRESET_NAME_LIMIT:
+                return self.show_error('presets', 'preset_invalid_name', slot=slot)
+            names.append(name)
         config = SerialSettings(self.protocol.get(), self.port.get(), int(self.baud.get()))
-        self.apply_callback(station, opening, {
+        if not self.apply_callback(station, opening, {
             'serial_config': config, 'n1mm_enabled': self.n1mm_enabled.get(),
-            'keep_in_beam': self.keep_in_beam.get(), 'n1mm_name': self.n1mm_name.get().strip()[:64],
-        }, credentials)
+            'n1mm_port': port, 'n1mm_name': self.n1mm_name.get().strip()[:64],
+            'keep_in_beam': self.keep_in_beam.get(), 'presets': angles, 'preset_names': names,
+            'pointing_modes': {mode: variable.get() for mode, variable in self.pointing_modes.items()},
+        }, credentials):
+            return self.show_error('n1mm', 'n1mm_unavailable', port=port)
         return True
 
 

@@ -2,6 +2,14 @@
 
 As versões do aplicativo Windows e do firmware são independentes.
 
+## Windows 1.4.2 / firmware 1.2 — 01/12/2026
+
+- Diagnósticos específicos na consulta ao QRZ.com, com maior tempo de espera para o serviço XML.
+- Porta UDP do N1MM+ configurável, com `12040` como padrão.
+- Edição do azimute e do nome de até cinco caracteres para cada uma das seis memórias.
+- Short path em azul e long path em vermelho, com legenda correspondente.
+- Escolha dos modos de apontamento visíveis na barra lateral.
+
 ## Windows 1.4.1 / firmware 1.2 — 01/12/2026
 
 - Acesso permanente a Estação, Comunicação, QRZ.com e N1MM+ em Configurações, com retorno à última seção aberta.

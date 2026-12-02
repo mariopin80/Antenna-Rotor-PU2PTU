@@ -4,18 +4,18 @@
 
 An antenna rotor controller with **Arduino Uno firmware** and a **Windows control and map application**. It reads an analog position sensor, drives a DC motor through a BTS7960/IBT-2 bridge and offers local buttons as well as USB serial control.
 
-**Author:** Mario Pin, PU2PTU · **Windows application:** 1.4.1 · **Arduino firmware:** 1.2
+**Author:** Mario Pin, PU2PTU · **Windows application:** 1.4.2 · **Arduino firmware:** 1.2
 
 ![Windows 1.3.0 interface in simulation](Interface_1.3.png)
 
 ## Features
 
 - Serial azimuth control with PU2PTU, GS-232A and GS-232B profiles. Select the COM port and baud rate in **Settings → Communication**.
-- Pointing to an angle, one of six saved positions, a Maidenhead locator (2, 4, 6 or 8 characters) or a map point.
-- N1MM+ pointing and stop commands on the same PC, with an option to hold position when the target is already within the beam.
+- Pointing to an angle, one of six named presets, a Maidenhead locator (2, 4, 6 or 8 characters) or a map point.
+- N1MM+ pointing and stop commands on the same PC, with a configurable UDP port and an option to hold position when the target is already within the beam.
 - QRZ.com callsign lookup and a target preview with azimuth and distance before pointing. Edit the account in **Settings → QRZ.com**.
 - OpenStreetMap with short and long paths, global zoom, and an orientation cone with adjustable −3 dB beamwidth, radius and opacity.
-- Adjustable command panel with always-visible azimuth and manual controls, including a green highlight for the active direction.
+- Adjustable command panel with selectable pointing modes, always-visible azimuth and manual controls, and a green highlight for the active direction.
 - Six maximum PWM levels, saved in the Arduino EEPROM and adjustable from Windows or the two physical buttons.
 - Smooth acceleration/deceleration, electronic travel limits, sensor/stall/time faults, physical-button priority, local configuration lockout and stop on loss of remote contact.
 - English, Portuguese, Spanish, German and Russian interface; a Windows simulation mode works without the Arduino.

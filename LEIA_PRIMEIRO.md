@@ -1,14 +1,14 @@
-# Rotor PU2PTU — Windows 1.4.1 / Arduino 1.2
+# Rotor PU2PTU — Windows 1.4.2 / Arduino 1.2
 
 Autor: Mario Pin – PU2PTU
 
-O botão **Configurações** dá acesso aos ajustes de estação, comunicação, QRZ.com e N1MM+. A última seção aberta é retomada ao voltar às configurações durante a mesma execução.
+O botão **Configurações** dá acesso aos ajustes de estação, comunicação, QRZ.com, N1MM+, memórias e barra lateral. A última seção aberta é retomada ao voltar às configurações durante a mesma execução.
 
 ## Instalar ou atualizar
 
 1. Feche o aplicativo aberto.
 2. Para usar a controladora PU2PTU com **Arduino Uno**, verifique se o firmware é 1.2. O sketch completo está em `Arduino/rotor_1_2/rotor_1_2.ino` e o guia de gravação em `Arduino/GUIA_FIRMWARE_1.2.md`.
-3. Execute **Rotor_PU2PTU_1.4.1_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
+3. Execute **Rotor_PU2PTU_1.4.2_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
 4. Abra pelo atalho **Rotor PU2PTU**. Para experimentar sem Arduino, use **Rotor PU2PTU - Simulacao** no menu Iniciar.
 5. Abra **Configurações → Comunicação**. Selecione o protocolo, a porta serial e a taxa da controladora. Clique **Aplicar configurações** e depois **Conectar**. Feche o Monitor Serial da IDE antes de abrir uma conexão com o Uno.
 
@@ -21,6 +21,8 @@ Para executar pelos fontes, instale Python 3.11/3.12 com Tcl/Tk e execute `Windo
 ## Painel de comandos e idiomas
 
 A coluna esquerda começa com 390 px. Arraste a divisória para ajustar a largura. O azimute e os botões **ESQ**, **PARAR** e **DIR** ficam na parte fixa. A parte de baixo pode ser rolada. Enquanto você pressiona **ESQ** ou **DIR**, o botão correspondente fica verde.
+
+Em **Configurações → Barra lateral**, escolha quais modos aparecem no painel. As opções são **Ângulo**, **Memórias**, **Grid**, **QRZ.com** e **Mapa**. Desmarcar um modo recolhe seus controles e libera espaço para os demais.
 
 As pequenas bandeiras no canto inferior direito selecionam inglês (EUA), português (Brasil), espanhol (Espanha), alemão (Alemanha) e russo (Rússia). A troca é imediata e não apaga campos em edição. O idioma fica salvo entre execuções; os códigos do protocolo e os dados da estação independem dele.
 
@@ -39,7 +41,7 @@ O Norte fica para cima. A calibração do rotor deve usar Norte verdadeiro para 
 
 ## Integração com N1MM Logger+
 
-Em **Configurações → N1MM+**, marque **Receber comandos do N1MM+ neste PC**. O app escuta `127.0.0.1:12040`. Configure a saída **Rotor** para esse endereço e feche a ferramenta N1MM Rotor se ela já estiver usando a porta. Se preencher o nome do rotor, use o mesmo valor que estiver em **Rotor Description** no N1MM+.
+Em **Configurações → N1MM+**, marque **Receber comandos do N1MM+ neste PC**. A **Porta UDP** padrão é `12040`. No N1MM+, ajuste a saída **Rotor** em **Broadcast Data** para `127.0.0.1:12040`. Para usar outra porta, preencha o mesmo número nos dois programas. Se preencher o nome do rotor, use o mesmo valor que estiver em **Rotor Description** no N1MM+.
 
 Na janela de entrada do logger, use **Alt+J** com um indicativo ou rumo, ou escolha **Turn Rotor** no menu de um spot. **Ctrl+Alt+J** envia parada. O Rotor PU2PTU recebe o rumo do logger e usa o perfil serial conectado. [Documentação do N1MM+](https://n1mmwp.hamdocs.com/setup/interfacing/)
 
@@ -79,7 +81,7 @@ Use **+ / −** ou a roda do mouse para alterar o zoom até a visão global. Arr
 
 O cone azul acompanha o azimute recebido da controladora. A linha central indica o eixo e a largura representa a abertura total configurada na estação. A opacidade vai de 5% a 60%. **Raio do cone** ajusta o comprimento visual em pixels. Na simulação, o cone segue a posição simulada.
 
-Com um destino válido, a linha laranja indica o **short path** pela geodésica WGS84. A linha roxa indica o **long path** como o arco maior de um grande círculo. A legenda fica no canto inferior direito do mapa.
+Com um destino válido, a linha azul indica o **short path** pela geodésica WGS84. A linha vermelha indica o **long path** como o arco maior de um grande círculo. A legenda fica no canto inferior direito do mapa.
 
 ## Apontar por ângulo, grid ou ponto no mapa
 
@@ -95,7 +97,7 @@ Para configurar ou trocar a conta de busca, abra **Configurações → QRZ.com**
 
 Digite um indicativo em **Destino por indicativo** e clique **Buscar no QRZ**. O QRZ.com pode exigir assinatura para retornar localização pela API. Quando a consulta devolver coordenadas ou grid, confira a estação no mapa e clique **APONTAR PARA O DESTINO**. [Documentação do QRZ.com](https://www.qrz.com/docs/xml/current_spec.html)
 
-Para memorizar uma direção, clique **Gravar posição atual** e escolha um dos seis botões numerados. Em operação normal, clique em um botão preenchido para apontar para a memória correspondente.
+Em **Configurações → Memórias**, edite o azimute e um nome de até cinco caracteres para cada posição. Para memorizar a direção atual pelo painel, clique **Gravar posição atual** e escolha um dos seis botões. Em operação normal, clique em um botão preenchido para apontar para a memória correspondente.
 
 ESQ/DIR giram enquanto pressionados. Soltar, retirar o mouse ou perder o foco solicita a parada. PARAR e Esc também solicitam a parada. As setas esquerda e direita comandam giro manual quando o foco está em um dos três botões de movimento. Na controladora PU2PTU, o firmware aplica limites, escolha do caminho mecânico, rampas e tempo máximo.
 

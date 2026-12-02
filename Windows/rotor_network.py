@@ -1,8 +1,9 @@
 """Mensagens do N1MM+ e consulta da localização de estações no QRZ.com."""
 from dataclasses import dataclass
+from http.client import HTTPException
 import re
 import socket
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
@@ -11,6 +12,8 @@ from rotor_geo import locator_center, number
 
 N1MM_PORT = 12040
 QRZ_URL = 'https://xmldata.qrz.com/xml/current/'
+QRZ_AGENT = 'RotorPU2PTU/1.4.2'
+QRZ_TIMEOUT = 15
 
 
 @dataclass(frozen=True)
@@ -40,10 +43,21 @@ def n1mm_command(packet, rotor_name=''):
     return N1mmCommand(heading if heading <= 360 else heading % 360)
 
 
-def n1mm_socket():
+def parse_udp_port(value):
+    text = str(value).strip()
+    if re.fullmatch(r'[0-9]{1,5}', text):
+        port = int(text)
+        if 1 <= port <= 65535:
+            return port
+    raise ValueError('n1mm_invalid_port')
+
+
+def n1mm_socket(port=N1MM_PORT):
     listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        listener.bind(('127.0.0.1', N1MM_PORT))
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        listener.bind(('127.0.0.1', port))
         listener.setblocking(False)
     except OSError:
         listener.close()
@@ -69,6 +83,18 @@ class CallsignTarget:
     lon: float
 
 
+def _subscription_limited(root, previous=False):
+    expiry = root.findtext('Session/SubExp', '').strip().casefold()
+    non_subscriber = expiry in ('non-subscriber', 'non subscriber') if expiry else previous
+    error = root.findtext('Session/Error', '').casefold()
+    notice = root.findtext('Session/Message', '').casefold()
+    return non_subscriber or 'subscription' in error or any(phrase in error + ' ' + notice for phrase in (
+        'subscription is required', 'subscription required', 'no active subscription',
+        'subscription expired', 'subscription has expired', 'not a subscriber', 'non-subscriber',
+        'access limited', 'access is limited', 'limited access',
+    ))
+
+
 class QrzClient:
     """Reutiliza a chave do QRZ entre consultas. Credenciais ficam em memória."""
 
@@ -76,53 +102,70 @@ class QrzClient:
         self.username = username
         self._password = password
         self._key = ''
+        self._limited_access = False
 
     @staticmethod
     def _request(**fields):
         request = Request(QRZ_URL, data=urlencode(fields).encode('ascii'),
-                          headers={'Accept': 'application/xml'})
+                          headers={'Accept': 'application/xml', 'User-Agent': QRZ_AGENT})
         try:
-            with urlopen(request, timeout=6) as response:
+            with urlopen(request, timeout=QRZ_TIMEOUT) as response:
                 data = response.read(512 * 1024 + 1)
-            if len(data) > 512 * 1024:
-                raise ValueError('QRZ response exceeds size limit')
-            root = ElementTree.fromstring(data)
         except HTTPError as exc:
-            message = 'qrz_auth' if exc.code == 401 and 'username' in fields else 'qrz_unavailable'
-            raise ValueError(message) from exc
-        except (OSError, ElementTree.ParseError, LookupError, ValueError) as exc:
+            if exc.code == 401:
+                raise ValueError('qrz_auth') from exc
+            if exc.code == 403:
+                raise ValueError('qrz_http_forbidden') from exc
             raise ValueError('qrz_unavailable') from exc
+        except URLError as exc:
+            message = 'qrz_timeout' if isinstance(exc.reason, TimeoutError) else 'qrz_connection'
+            raise ValueError(message) from exc
+        except TimeoutError as exc:
+            raise ValueError('qrz_timeout') from exc
+        except (OSError, HTTPException) as exc:
+            raise ValueError('qrz_connection') from exc
+        if len(data) > 512 * 1024:
+            raise ValueError('qrz_response')
+        try:
+            root = ElementTree.fromstring(data)
+        except (ElementTree.ParseError, LookupError, ValueError) as exc:
+            raise ValueError('qrz_response') from exc
         for node in root.iter():
             node.tag = node.tag.rsplit('}', 1)[-1]
         if root.tag != 'QRZDatabase':
-            raise ValueError('qrz_unavailable')
+            raise ValueError('qrz_response')
         return root
 
     def _login(self):
         self._key = ''
-        root = self._request(username=self.username, password=self._password, agent='RotorPU2PTU/1.4.1')
+        root = self._request(username=self.username, password=self._password, agent=QRZ_AGENT)
         self._key = root.findtext('Session/Key', '').strip()
+        self._limited_access = _subscription_limited(root)
         if not self._key:
-            raise ValueError('qrz_auth')
+            error = root.findtext('Session/Error', '').casefold()
+            if self._limited_access:
+                raise ValueError('qrz_subscription')
+            if any(word in error for word in ('password', 'username', 'login', 'credentials')):
+                raise ValueError('qrz_auth')
+            raise ValueError('qrz_response')
 
     def find(self, call):
         call = normalize_callsign(call)
         if not self._key:
             self._login()
         root = self._request(s=self._key, callsign=call)
-        error = root.findtext('Session/Error', '').lower()
+        error = root.findtext('Session/Error', '').casefold()
         if 'session' in error or 'key' in error:
             self._login()
             root = self._request(s=self._key, callsign=call)
-            error = root.findtext('Session/Error', '').lower()
+            error = root.findtext('Session/Error', '').casefold()
         self._key = root.findtext('Session/Key', self._key).strip()
+        self._limited_access = _subscription_limited(root, self._limited_access)
         record = root.find('Callsign')
         if record is None:
             if 'not found' in error:
                 raise ValueError('qrz_not_found')
-            if 'subscription' in error or 'subscription' in root.findtext('Session/Message', '').lower():
-                raise ValueError('qrz_subscription')
-            raise ValueError('qrz_unavailable')
+            raise ValueError('qrz_subscription' if self._limited_access else 'qrz_response')
         try:
             lat = number(record.findtext('lat'), -90, 90, 'Latitude')
             lon = number(record.findtext('lon'), -180, 180, 'Longitude')
@@ -130,6 +173,5 @@ class QrzClient:
             try:
                 lat, lon = locator_center(record.findtext('grid'))
             except ValueError as exc:
-                message = root.findtext('Session/Message', '').lower()
-                raise ValueError('qrz_subscription' if 'subscription' in message else 'qrz_no_location') from exc
+                raise ValueError('qrz_subscription' if self._limited_access else 'qrz_no_location') from exc
         return CallsignTarget(call, lat, lon)
