@@ -1,0 +1,171 @@
+name: Publish Rotor PU2PTU v1.5.0
+
+on:
+  push:
+    branches:
+      - release/v1.5.0
+    paths:
+      - .github/workflows/publish-v1.5.0.yml
+
+concurrency:
+  group: publish-rotor-v1.5.0
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.repository == 'mariopin80/Antenna-Rotor-PU2PTU'
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      ROTOR_COMMIT: 2c27206c82d849d49ada781bfabc82e0004ca532
+      ROTOR_TAG: v1.5.0
+      ROTOR_FILENAME: Rotor_PU2PTU_1.5.0_Setup_x64.exe
+    steps:
+      - name: Prepare build tools and fetch the validated source
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git gh g++ 7zip python3-venv \
+            python3-tk xvfb xauth fonts-dejavu-core
+          git init --quiet
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth 1 origin "$ROTOR_COMMIT"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$ROTOR_COMMIT"
+          python3 -m venv "$RUNNER_TEMP/rotor-venv"
+          "$RUNNER_TEMP/rotor-venv/bin/python" -m pip install \
+            -r Windows/requirements.txt
+
+      - name: Verify the application
+        run: |
+          rotor_python="$RUNNER_TEMP/rotor-venv/bin/python"
+          xvfb-run -a -s '-screen 0 1920x1080x24' env ROTOR_TEST_UI=1 "$rotor_python" -m unittest discover -s Testes -v
+          "$rotor_python" Testes/executar_firmware.py
+
+      - name: Verify the built installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rotor_setup="$RUNNER_TEMP/$ROTOR_FILENAME"
+          while IFS= read -r blob; do
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$blob" --jq .content | base64 --decode
+          done > "$rotor_setup" <<'BLOBS'
+          5a0f59af123da451e8403db79fc0a1ffe714ab2d
+          c1ec06794d9bf404ddfda4d3bcbe525efe5893ae
+          05d249595113fc573761ef2843b1e3c0d2d0aab8
+          c9b95475b0603ba718e189acb14b54ac2fe0969e
+          defdb1a3ff6a1e38fe7d5b94aa7eeff8f8b4cf3e
+          feb9f532a816020f6e1d67d49f22c18051e2ac19
+          2f693d2037e70051b2a9d71fae044dbd02f3633e
+          d739543dae00afd27f6be3e83820c09eaf42fd19
+          191bb31effb6909f57e5b7fdbfe625c09d3bfb69
+          252f8dfabd7f00a38ae164b5bf769fed9d231b21
+          0d99ca71be585f3fa5da7cc65df153fcdd50921c
+          9ac9f92a97aed93c5db7230b88022fa005ce9305
+          5fecd8dac7d0681df43e39a05cff59cc26f24e2d
+          9016b5a6b7d080d3bcdf8c07c83b55bd7cca43ef
+          52d8b67acb3c55a8c8118becfb0cb843a3d35a07
+          3b5c371ddc4a562cfc08d50bf549526d4aea6411
+          edfbed375e2c27515773d0bbd153f91579e8fdbf
+          bd3a621b901b7fa7b095d6aa6c2ae01e53c54a7e
+          fc38fb88182b952d6456d14e2c284caf6b4ee095
+          dd7911512a9c9a4d74e7c74142909e7b14ecb2a9
+          87e259451a47cddc74d7ca380248f3c486b5713a
+          4121e2ca3e399daded547e0755226f538e326ab2
+          ceb0b5b76933b536d4f0bd44793e9cff1f7c14c6
+          a2a214bf4a9d56ee57e7b52b1ffc004eaf6d263a
+          a96d42fc88fd1fa063d9ddfc314c361f638c6253
+          c3b3f342bc3c9f0f51a393cd4e3b70ecc5c6ccb5
+          272e24e3b8a7d213e4392b237763bf9838757e67
+          07caced4cb03a615f76e0e68c569a69085a0381f
+          80af4682efe92cdeb6f64ecb7a4079f11bb4ac92
+          402ba26bd8ba57b7d7629d5733cdc4795c77cf99
+          96afd7106d48e271b2d62a29cbadf6f92a8db6b8
+          6e5b0d1202a6283f7f31b31feec3b9e4a58ca97a
+          7568ff9143ce67a7749aa294b1130c58af1bf3a7
+          7817e775adec1c676e0d7e83afa4ff5511aa5496
+          0ae77a245d6afdcaa1498a3d9f87acdbb033f570
+          a5802c6e610cb1dbbc891d1c7b06a47c11f1ce8f
+          75af9d8df7b8a5aff993335b2d0636f8a9b9c061
+          eebecb86085cf9259b85a2f38407a4d257a97b77
+          f8eaada6ef8f5564657e0a93fbb03d4310189243
+          43441c830c8a159423afb9f5de04a004cf904c36
+          37349198565a545e073d4fefebbc0242276f2078
+          BLOBS
+          7z t "$rotor_setup"
+          python3 - "$rotor_setup" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+
+          installer = Path(sys.argv[1])
+          manifest = json.loads(Path('Windows/Instalador/BUILD_MANIFEST.json').read_text())
+          with installer.open('rb') as data:
+              digest = hashlib.file_digest(data, 'sha256').hexdigest()
+          assert installer.name == manifest['installer']
+          assert installer.stat().st_size == manifest['size_bytes']
+          assert digest == manifest['sha256']
+          print(f'Instalador verificado pelo SHA-256 {digest}')
+          PY
+
+          cat > "$RUNNER_TEMP/rotor-release-notes.md" <<'NOTES'
+          ## Instalação
+
+          Baixe **Rotor_PU2PTU_1.5.0_Setup_x64.exe** para Windows 10/11 x64. Para atualizar, feche o aplicativo e instale na mesma pasta. O perfil PU2PTU usa o firmware Arduino 1.2.
+
+          ## Nesta versão
+
+          - N1MM+ na rede local, com interface de escuta configurável e envio opcional da posição. #36
+          - Perfis seriais DCU-1, EasyComm II e SPID Rot1Prog. #37
+          - Busca offline por prefixos e entidades DXCC com localização aproximada. #38
+          - Antena bidirecional com dois feixes no mapa e escolha do menor giro viável. #39
+          - Prévia do destino selecionado no WSJT-X antes de confirmar o apontamento. #40
+          - Posição Park configurável e offset entre a leitura mecânica e o azimute da antena. #41 #42
+          - Rastreamento em azimute pelo Gpredict via Hamlib rotctld, com elevação fixa configurável. #43
+          - Alternância entre rota curta (SP) e longa (LP) na prévia do destino. #44
+          - Limpeza de código sem uso e consolidação de lógica serial e do empacotamento.
+
+          [Manual](https://github.com/mariopin80/Antenna-Rotor-PU2PTU/blob/v1.5.0/LEIA_PRIMEIRO.md) · [Validação](https://github.com/mariopin80/Antenna-Rotor-PU2PTU/blob/v1.5.0/VALIDACAO.md)
+
+          ## Integridade
+
+          **Tamanho** 16.256.511 bytes
+
+          **SHA-256** `9b0173d5f3dd2525f9ee0915672559302ec5d077ccad7a6be070dcf59e0fcfb8`
+          NOTES
+
+      - name: Publish and verify the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rotor_setup="$RUNNER_TEMP/$ROTOR_FILENAME"
+          if gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            test "$(gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)" = "$ROTOR_COMMIT"
+            test "$(gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          else
+            gh release create "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$ROTOR_COMMIT" --title "Rotor PU2PTU $ROTOR_TAG" \
+              --notes-file "$RUNNER_TEMP/rotor-release-notes.md" --draft
+          fi
+
+          if ! gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
+             grep -Fxq "$ROTOR_FILENAME"; then
+            gh release upload "$ROTOR_TAG" "$rotor_setup" --repo "$GITHUB_REPOSITORY"
+          fi
+
+          mkdir -p "$RUNNER_TEMP/rotor-download"
+          gh release download "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$ROTOR_FILENAME" --dir "$RUNNER_TEMP/rotor-download"
+          cmp "$rotor_setup" "$RUNNER_TEMP/rotor-download/$ROTOR_FILENAME"
+          gh release edit "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" \
+            --notes-file "$RUNNER_TEMP/rotor-release-notes.md" --draft=false --latest
+          gh release view "$ROTOR_TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets
