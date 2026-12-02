@@ -1,3 +1,13 @@
+# Validação — Windows 1.4.2 / Arduino 1.2 — 01/12/2026
+
+- 53 testes Python passaram em Linux com Tk, simulação e portas seriais virtuais. O teste de ícones com `WM_GETICON` exige Windows.
+- Apontamento e parada passaram por datagramas UDP locais nas portas `12040` e `12041`. O teste de interface cobriu a troca de porta ao aplicar e a preservação da configuração em caso de conflito.
+- Os testes cobriram edição e migração das memórias, visibilidade dos modos de apontamento, cores dos percursos e da legenda e respostas simuladas do QRZ.com.
+- 25 cenários do firmware Arduino passaram com entradas e saídas simuladas.
+- O instalador Windows x64 foi extraído com 7-Zip. O manifesto registra o SHA-256 e o tamanho do arquivo.
+
+---
+
 # Validação — Windows 1.4.1 / Arduino 1.2 — 01/12/2026
 
 - 48 testes Python passaram em Linux com Tk e simulação. O teste de ícones pela API `WM_GETICON` exige Windows.

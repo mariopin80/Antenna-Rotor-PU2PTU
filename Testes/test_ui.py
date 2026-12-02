@@ -18,8 +18,8 @@ class UserInterfaceTests(unittest.TestCase):
         from unittest.mock import Mock, patch
         from rotor_geo import Station
         from rotor_gs232 import SerialSettings
-        from rotor_map import TileStore
-        from rotor_network import CallsignTarget
+        from rotor_map import LONG_PATH_COLOR, SHORT_PATH_COLOR, TileStore
+        from rotor_network import CallsignTarget, N1MM_PORT
         from rotor_pc import RotorApp
 
         with tempfile.TemporaryDirectory() as folder, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
@@ -56,8 +56,9 @@ class UserInterfaceTests(unittest.TestCase):
                     app.station_panel.baud.set('9600')
                     app.station_panel.n1mm_enabled.set(True)
                     app.station_panel.keep_in_beam.set(True)
-                    with patch('rotor_pc.n1mm_socket', return_value=listener):
+                    with patch('rotor_pc.n1mm_socket', return_value=listener) as open_default:
                         self.assertTrue(app.station_panel.commit())
+                    open_default.assert_called_once_with(N1MM_PORT)
                 self.assertEqual(app.settings_store.load()['serial_config'], SerialSettings('GS-232B', 'COM7', 9600))
                 app.map_panel.station_button.invoke()
                 pump()
@@ -90,6 +91,28 @@ class UserInterfaceTests(unittest.TestCase):
                 self.assertEqual(app.link.mode, 3)
                 app.stop()
 
+                app.edit_station(section='n1mm')
+                panel = app.station_panel
+                panel.n1mm_port.set('12040.5')
+                self.assertFalse(panel.commit())
+                panel.n1mm_port.set(str(address[1]))
+                self.assertFalse(panel.commit())
+                self.assertIn(str(address[1]), panel.error_text.get())
+                self.assertIs(app.n1mm, listener)
+                self.assertEqual(app.settings_store.load()['n1mm_port'], N1MM_PORT)
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as alternative:
+                    alternative.bind(('127.0.0.1', 0))
+                    address = alternative.getsockname()
+                panel.n1mm_port.set(str(address[1]))
+                self.assertTrue(panel.commit())
+                self.assertEqual(app.n1mm.getsockname(), address)
+                self.assertEqual(listener.fileno(), -1)
+                self.assertEqual(app.settings_store.load()['n1mm_port'], address[1])
+                send(b'<goazi>200</goazi>')
+                self.assertEqual(app.link.mode, 3)
+                send(b'<stop><rotor>Main</rotor></stop>')
+                self.assertEqual(app.link.mode, 0)
+
                 app.grid_destination.set('GG67aa42')
                 self.assertIsNotNone(app.calculate_grid())
                 app.map_panel.radius_scale.set(230)
@@ -99,6 +122,10 @@ class UserInterfaceTests(unittest.TestCase):
                 labels = [canvas.itemcget(item, 'text') for item in canvas.find_all() if canvas.type(item) == 'text']
                 self.assertIn('Short path', labels)
                 self.assertIn('Long path', labels)
+                fills = [canvas.itemcget(item, 'fill') for item in canvas.find_withtag('annotation')
+                         if canvas.type(item) == 'line']
+                for color in (SHORT_PATH_COLOR, LONG_PATH_COLOR):
+                    self.assertGreaterEqual(fills.count(color), 2)
 
                 app.qrz = Mock()
                 app.qrz.find.return_value = CallsignTarget('PY2ABC', -22.6, -46.8)
@@ -110,6 +137,65 @@ class UserInterfaceTests(unittest.TestCase):
                 self.assertEqual(app.grid_move_button.cget('state'), 'normal')
                 app.grid_move_button.invoke()
                 self.assertEqual(app.link.mode, 3)
+                self.assertFalse(errors)
+            finally:
+                app.close()
+
+    def test_edit_presets_and_hide_pointing_modes(self):
+        import tkinter as tk
+        from rotor_geo import Station
+        from rotor_map import TileStore
+        from rotor_pc import RotorApp
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            errors = []
+            root.report_callback_exception = lambda *exc: errors.append(exc)
+            app = RotorApp(root, settings_dir=folder, simulate=True,
+                           tile_store=TileStore(Path(folder) / 'tiles', online=False))
+            try:
+                root.update()
+                app.apply_station(Station.from_values('PU2PTU', grid='GG66dr12'))
+                app.edit_station(section='presets')
+                panel = app.station_panel
+                panel.preset_angles[0].set('361')
+                self.assertFalse(panel.commit())
+                panel.preset_angles[0].set('32,5')
+                panel.preset_names[0].set('ABCDEF')
+                self.assertFalse(panel.commit())
+                panel.preset_names[0].set('SERRA')
+                self.assertTrue(panel.commit())
+                self.assertEqual(app.preset_buttons[0].cget('text'), 'SERRA\n32.5°')
+                saved = app.settings_store.load()
+                self.assertEqual((saved['presets'][0], saved['preset_names'][0]), (32.5, 'SERRA'))
+
+                app.grid_destination.set('GG67aa42')
+                self.assertIsNotNone(app.calculate_grid())
+                app.edit_station(section='sidebar')
+                panel.pointing_modes['qrz'].set(False)
+                self.assertTrue(panel.commit())
+                root.update_idletasks()
+                self.assertFalse(app.pointing_blocks['qrz'].winfo_ismapped())
+                self.assertTrue(app.pointing_blocks['grid'].winfo_ismapped())
+                self.assertIsNotNone(app.visible_target())
+
+                app.edit_station(section='sidebar')
+                for mode, checkbox in panel.pointing_modes.items():
+                    checkbox.set(mode == 'map')
+                self.assertTrue(panel.commit())
+                self.assertIsNone(app.visible_target())
+                app.select_map_target(-22, -47)
+                self.assertIsNotNone(app.visible_target())
+                root.update_idletasks()
+                self.assertTrue(app.target_preview.winfo_ismapped())
+
+                app.edit_station(section='sidebar')
+                panel.pointing_modes['map'].set(False)
+                self.assertTrue(panel.commit())
+                root.update_idletasks()
+                self.assertFalse(app.target_preview.winfo_ismapped())
+                self.assertTrue(app.stop_button.winfo_ismapped())
+                self.assertFalse(any(app.settings_store.load()['pointing_modes'].values()))
                 self.assertFalse(errors)
             finally:
                 app.close()

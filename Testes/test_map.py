@@ -107,6 +107,21 @@ class GeometryTests(unittest.TestCase):
 
 
 class StorageTests(unittest.TestCase):
+    def test_legacy_memories_and_new_preferences(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = SettingsStore(folder)
+            store.path.write_text(json.dumps({'presets': [0, None, 185.3, None, 360]}))
+            settings = store.load()
+            self.assertEqual(settings['presets'], [0, None, 185.3, None, 360, None])
+            self.assertEqual(settings['preset_names'], [''] * 6)
+            self.assertEqual(settings['n1mm_port'], 12040)
+            self.assertTrue(all(settings['pointing_modes'].values()))
+            settings['n1mm_port'] = 12041
+            settings['preset_names'][2] = 'JA-10'
+            settings['pointing_modes']['qrz'] = False
+            store.save(settings)
+            self.assertEqual(store.load(), settings)
+
     def test_settings_persist(self):
         with tempfile.TemporaryDirectory() as f:
             store=SettingsStore(f)

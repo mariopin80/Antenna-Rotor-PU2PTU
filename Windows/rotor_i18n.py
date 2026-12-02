@@ -43,6 +43,8 @@ TEXT = {
  "map_point": ("Ponto no mapa", "Map point", "Punto en el mapa", "Kartenpunkt", "Точка на карте"),
  "point_result": ("{lat:.5f}, {lon:.5f}\n{azimuth:.1f}° · {distance:.1f} km", "{lat:.5f}, {lon:.5f}\n{azimuth:.1f}° · {distance:.1f} km", "{lat:.5f}, {lon:.5f}\n{azimuth:.1f}° · {distance:.1f} km", "{lat:.5f}, {lon:.5f}\n{azimuth:.1f}° · {distance:.1f} km", "{lat:.5f}, {lon:.5f}\n{azimuth:.1f}° · {distance:.1f} км"),
  "grid_prompt": ("Calcule um grid ou clique no mapa.", "Calculate a grid or click the map.", "Calcule un grid o pulse en el mapa.", "Locator berechnen oder Karte anklicken.", "Рассчитайте локатор или нажмите на карту."),
+ "grid_only_prompt": ("Calcule o destino pelo grid.", "Calculate the target from its grid.", "Calcule el destino a partir de su locator.", "Ziel aus dem Locator berechnen.", "Рассчитайте цель по локатору."),
+ "map_only_prompt": ("Clique no mapa para escolher o destino.", "Click the map to choose a target.", "Pulse en el mapa para elegir un destino.", "Karte anklicken, um ein Ziel zu wählen.", "Нажмите на карту, чтобы выбрать цель."),
  "grid_initial": ("Configure a estação e calcule o destino.", "Set the station and calculate the target.", "Configure la estación y calcule el destino.", "Station einstellen und Ziel berechnen.", "Настройте станцию и рассчитайте цель."),
  "grid_result": ("{grid} (centro)\n{azimuth:.1f}° · {distance:.1f} km", "{grid} (centre)\n{azimuth:.1f}° · {distance:.1f} km", "{grid} (centro)\n{azimuth:.1f}° · {distance:.1f} km", "{grid} (Mitte)\n{azimuth:.1f}° · {distance:.1f} km", "{grid} (центр)\n{azimuth:.1f}° · {distance:.1f} км"),
  "simulation": ("SIMULAÇÃO", "SIMULATION", "SIMULACIÓN", "SIMULATION", "СИМУЛЯЦИЯ"),
@@ -128,6 +130,12 @@ TEXT = {
  "connection_tab": ("Comunicação", "Communication", "Comunicación", "Kommunikation", "Связь"),
  "qrz_tab": ("QRZ.com", "QRZ.com", "QRZ.com", "QRZ.com", "QRZ.com"),
  "n1mm_tab": ("N1MM+", "N1MM+", "N1MM+", "N1MM+", "N1MM+"),
+ "presets_tab": ("Memórias", "Presets", "Memorias", "Speicherplätze", "Память"),
+ "sidebar_tab": ("Barra lateral", "Sidebar", "Barra lateral", "Seitenleiste", "Боковая панель"),
+ "pointing_modes": ("Modos de apontamento visíveis", "Visible pointing modes", "Modos de orientación visibles", "Sichtbare Ausrichtungsarten", "Видимые способы наведения"),
+ "pointing_angle": ("Ângulo", "Angle", "Ángulo", "Winkel", "Угол"),
+ "pointing_grid": ("Grid", "Grid", "Locator", "Locator", "Локатор"),
+ "pointing_map": ("Mapa", "Map", "Mapa", "Karte", "Карта"),
  "protocol": ("Protocolo", "Protocol", "Protocolo", "Protokoll", "Протокол"),
  "port_label": ("Porta serial", "Serial port", "Puerto serie", "Serieller Port", "Последовательный порт"),
  "baud_rate": ("Taxa de comunicação (baud)", "Baud rate", "Velocidad (baudios)", "Baudrate", "Скорость (бод)"),
@@ -139,9 +147,15 @@ TEXT = {
  "n1mm_enable": ("Receber comandos do N1MM+ neste PC", "Receive N1MM+ commands on this PC", "Recibir comandos de N1MM+ en este PC", "N1MM+-Befehle auf diesem PC empfangen", "Принимать команды N1MM+ на этом ПК"),
  "n1mm_beam": ("Manter posição se o alvo já estiver no feixe", "Hold position if the target is in the beam", "Mantener la posición si el destino está en el haz", "Position halten, wenn das Ziel im Strahl liegt", "Сохранить положение, если цель в луче"),
  "n1mm_name": ("Nome do rotor no N1MM+ (opcional)", "N1MM+ rotor name (optional)", "Nombre del rotor en N1MM+ (opcional)", "Rotorname in N1MM+ (optional)", "Имя ротора в N1MM+ (необязательно)"),
- "n1mm_unavailable": ("UDP 12040 indisponível. Feche outro programa que esteja usando a porta.", "UDP 12040 unavailable. Close the other program using the port.", "UDP 12040 no disponible. Cierre el otro programa que usa el puerto.", "UDP 12040 nicht verfügbar. Anderes Programm an diesem Port schließen.", "UDP 12040 недоступен. Закройте другую программу, использующую порт."),
+ "n1mm_port": ("Porta UDP", "UDP port", "Puerto UDP", "UDP-Port", "Порт UDP"),
+ "n1mm_invalid_port": ("Informe uma porta UDP inteira de 1 a 65535.", "Enter an integer UDP port from 1 to 65535.", "Introduzca un puerto UDP entero de 1 a 65535.", "Geben Sie einen UDP-Port von 1 bis 65535 als ganze Zahl ein.", "Введите целый номер порта UDP от 1 до 65535."),
+ "n1mm_unavailable": ("Não foi possível abrir a porta UDP {port}. Verifique se outro programa a está usando.", "Could not open UDP port {port}. Check whether another program is using it.", "No se pudo abrir el puerto UDP {port}. Compruebe si otro programa lo está usando.", "UDP-Port {port} konnte nicht geöffnet werden. Prüfen Sie, ob ein anderes Programm ihn nutzt.", "Не удалось открыть порт UDP {port}. Проверьте, не занят ли он другой программой."),
  "n1mm_inside": ("Alvo dentro do feixe · {angle:g}°", "Target in the beam · {angle:g}°", "Destino dentro del haz · {angle:g}°", "Ziel im Strahl · {angle:g}°", "Цель в луче · {angle:g}°"),
  "presets": ("Posições salvas", "Saved positions", "Posiciones guardadas", "Gespeicherte Positionen", "Сохранённые позиции"),
+ "preset_angle": ("Azimute (°)", "Azimuth (°)", "Azimut (°)", "Azimut (°)", "Азимут (°)"),
+ "preset_name": ("Nome (até 5 caracteres)", "Name (up to 5 characters)", "Nombre (hasta 5 caracteres)", "Name (bis zu 5 Zeichen)", "Имя (до 5 символов)"),
+ "preset_invalid_angle": ("Memória {slot}. Informe um azimute de 0° a 360°.", "Preset {slot}. Enter an azimuth from 0° to 360°.", "Memoria {slot}. Introduzca un azimut de 0° a 360°.", "Speicherplatz {slot}. Geben Sie einen Azimut von 0° bis 360° ein.", "Ячейка {slot}. Введите азимут от 0° до 360°."),
+ "preset_invalid_name": ("Memória {slot}. Use um nome de até 5 caracteres.", "Preset {slot}. Use a name up to 5 characters long.", "Memoria {slot}. Use un nombre de hasta 5 caracteres.", "Speicherplatz {slot}. Verwenden Sie einen Namen mit bis zu 5 Zeichen.", "Ячейка {slot}. Используйте имя длиной до 5 символов."),
  "preset_save": ("Gravar posição atual", "Save current position", "Guardar posición actual", "Aktuelle Position speichern", "Сохранить текущее положение"),
  "preset_choose": ("Escolha uma memória", "Choose a preset slot", "Elija una memoria", "Speicherplatz wählen", "Выберите ячейку"),
  "preset_saved": ("Posição {slot} gravada · {angle:.1f}°", "Position {slot} saved · {angle:.1f}°", "Posición {slot} guardada · {angle:.1f}°", "Position {slot} gespeichert · {angle:.1f}°", "Позиция {slot} сохранена · {angle:.1f}°"),
@@ -157,10 +171,14 @@ TEXT = {
  "qrz_loading": ("Buscando no QRZ.com…", "Searching QRZ.com…", "Buscando en QRZ.com…", "Suche in QRZ.com…", "Поиск в QRZ.com…"),
  "qrz_invalid_call": ("Informe um indicativo válido.", "Enter a valid callsign.", "Introduzca un indicativo válido.", "Gültiges Rufzeichen eingeben.", "Введите допустимый позывной."),
  "qrz_auth": ("Confira o usuário e a senha do QRZ.com.", "Check your QRZ.com username and password.", "Revise el usuario y la contraseña de QRZ.com.", "QRZ.com-Benutzername und Passwort prüfen.", "Проверьте имя пользователя и пароль QRZ.com."),
- "qrz_subscription": ("O QRZ.com exige assinatura para disponibilizar a localização.", "QRZ.com requires a subscription to provide the location.", "QRZ.com requiere una suscripción para proporcionar la ubicación.", "QRZ.com benötigt ein Abonnement für den Standort.", "Для получения местоположения нужна подписка QRZ.com."),
+ "qrz_subscription": ("A API XML do QRZ.com exige assinatura para fornecer a localização.", "The QRZ.com XML API requires a subscription to provide the location.", "La API XML de QRZ.com requiere una suscripción para proporcionar la ubicación.", "Die XML-API von QRZ.com benötigt ein Abonnement für den Standort.", "Для получения местоположения через XML нужна подписка QRZ.com."),
  "qrz_not_found": ("Indicativo não encontrado no QRZ.com.", "Callsign not found on QRZ.com.", "Indicativo no encontrado en QRZ.com.", "Rufzeichen in QRZ.com nicht gefunden.", "Позывной не найден в QRZ.com."),
  "qrz_no_location": ("A consulta não retornou coordenadas nem grid válidos.", "No valid coordinates or locator in the result.", "La consulta no devolvió coordenadas ni un grid válidos.", "Keine gültigen Koordinaten oder Locator im Ergebnis.", "Нет допустимых координат или локатора."),
  "qrz_unavailable": ("Consulta ao QRZ.com indisponível. Tente novamente.", "QRZ.com lookup unavailable. Try again.", "La búsqueda en QRZ.com no está disponible. Inténtelo de nuevo.", "Abfrage bei QRZ.com nicht verfügbar. Erneut versuchen.", "Поиск в QRZ.com недоступен. Повторите попытку."),
+ "qrz_timeout": ("O QRZ.com demorou a responder. Tente novamente.", "QRZ.com took too long to respond. Try again.", "QRZ.com tardó en responder. Inténtelo de nuevo.", "QRZ.com hat nicht rechtzeitig geantwortet. Erneut versuchen.", "QRZ.com не ответил вовремя. Повторите попытку."),
+ "qrz_connection": ("Falha de conexão com o serviço XML do QRZ.com.", "Connection to the QRZ.com XML service failed.", "Falló la conexión con el servicio XML de QRZ.com.", "Verbindung zum XML-Dienst von QRZ.com fehlgeschlagen.", "Ошибка подключения к службе XML QRZ.com."),
+ "qrz_http_forbidden": ("O QRZ.com recusou a consulta XML (HTTP 403).", "QRZ.com denied the XML request (HTTP 403).", "QRZ.com rechazó la consulta XML (HTTP 403).", "QRZ.com hat die XML-Anfrage abgelehnt (HTTP 403).", "QRZ.com отклонил XML-запрос (HTTP 403)."),
+ "qrz_response": ("O serviço XML do QRZ.com retornou uma resposta inesperada.", "The QRZ.com XML service returned an unexpected response.", "El servicio XML de QRZ.com devolvió una respuesta inesperada.", "Der XML-Dienst von QRZ.com hat eine unerwartete Antwort geliefert.", "Служба XML QRZ.com вернула неожиданный ответ."),
 }
 
 
@@ -173,7 +191,7 @@ class Translator:
         template = row[ORDER.index(self.language)] if row else str(key)
         return template.format(**values)
 
-    def error(self, error):
+    def error(self, error, **values):
         text = str(error)
         if text.startswith("Grid inválido."):
             return self("invalid_grid")
@@ -185,7 +203,7 @@ class Translator:
             key = {"Latitude do mapa": "latitude", "Longitude": "longitude",
                    "Abertura do feixe": "beam_label"}.get(field)
             return self("invalid_number", field=self(key) if key else field, low=low, high=high)
-        return self(text)
+        return self(text, **values)
 
 
 def flag_image(language, width=24, height=16):

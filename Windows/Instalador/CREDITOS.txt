@@ -16,7 +16,7 @@ GeographicLib Python 2.1 - MIT.
 Pillow 12.3.0 - MIT-CMU e licencas das bibliotecas incorporadas.
 Os arquivos de licenca de GeographicLib e Pillow estao nas respectivas pastas *.dist-info em pkgs.
 
-Empacotamento: Pynsist 2.8 e NSIS 3.09.
+Empacotamento: Pynsist 2.8 e NSIS 3.11.
 https://pynsist.readthedocs.io/
 https://nsis.sourceforge.io/
 

@@ -4,18 +4,18 @@
 
 Controlador de rotor de antena com **firmware para Arduino Uno** e **aplicativo Windows com mapa**. Lê um sensor analógico de posição, aciona o motor CC por um BTS7960/IBT-2 e permite comando local pelos botões ou remoto pela USB.
 
-**Autor:** Mario Pin, PU2PTU · **Aplicativo Windows:** 1.4.1 · **Firmware Arduino:** 1.2
+**Autor:** Mario Pin, PU2PTU · **Aplicativo Windows:** 1.4.2 · **Firmware Arduino:** 1.2
 
 ![Interface Windows 1.3.0 em simulação](Interface_1.3.png)
 
 ## Recursos
 
 - Controle serial de azimute nos perfis PU2PTU, GS-232A e GS-232B, com porta COM e taxa selecionáveis em **Configurações → Comunicação**.
-- Apontamento por ângulo, por uma das seis posições salvas, por grid Maidenhead de 2, 4, 6 ou 8 caracteres ou por ponto no mapa.
-- Comandos de apontamento e parada pelo N1MM+ no mesmo PC, com opção de manter a posição se o alvo já estiver no feixe.
+- Apontamento por ângulo, por uma das seis memórias com nome editável, por grid Maidenhead de 2, 4, 6 ou 8 caracteres ou por ponto no mapa.
+- Comandos de apontamento e parada pelo N1MM+ no mesmo PC, com porta UDP configurável e opção de manter a posição se o alvo já estiver no feixe.
 - Busca por indicativo no QRZ.com e prévia do destino no mapa com azimute e distância. A conta pode ser editada em **Configurações → QRZ.com**.
 - Mapa OpenStreetMap com short e long path, zoom global e cone de orientação com abertura de −3 dB, raio e opacidade ajustáveis.
-- Painel ajustável com azimute e comandos manuais sempre visíveis. O botão de direção fica verde durante o acionamento.
+- Painel ajustável com modos de apontamento selecionáveis. O azimute e os comandos manuais ficam visíveis, e o botão de direção fica verde durante o acionamento.
 - Seis níveis máximos de PWM, salvos na EEPROM do Uno e ajustáveis pelo Windows ou pelos dois botões físicos.
 - Rampas de aceleração/desaceleração, limites eletrônicos, falhas de sensor/travamento/tempo, prioridade dos botões locais e parada por perda do contato remoto.
 - Interface em inglês, português, espanhol, alemão e russo; simulação no Windows sem Arduino.

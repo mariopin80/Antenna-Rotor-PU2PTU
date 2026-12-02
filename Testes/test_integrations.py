@@ -8,13 +8,15 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'Windows'))
 import rotor_pc as pc
 from rotor_geo import locator_center
 from rotor_gs232 import GsPosition, SerialSettings, parse_gs_position
-from rotor_network import CallsignTarget, QrzClient, inside_beam, n1mm_command
+from rotor_network import (QRZ_AGENT, QRZ_TIMEOUT, CallsignTarget, QrzClient, inside_beam,
+                           n1mm_command, parse_udp_port)
 
 
 class IntegrationsTests(unittest.TestCase):
@@ -34,6 +36,13 @@ class IntegrationsTests(unittest.TestCase):
         self.assertIsNone(n1mm_command(point, 'Other'))
         self.assertIsNone(n1mm_command(point.replace(b'5.0', b'nan')))
         self.assertIsNone(n1mm_command(b'<N1MMRotor><goazi>5'))
+
+    def test_n1mm_udp_port_range_and_integer_validation(self):
+        for value, port in (('1', 1), (12040, 12040), (' 12041 ', 12041), ('65535', 65535)):
+            self.assertEqual(parse_udp_port(value), port)
+        for value in ('', 0, -1, 65536, '12040.5', True, None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'n1mm_invalid_port'):
+                parse_udp_port(value)
 
     def test_inside_beam_when_target_crosses_north(self):
         self.assertTrue(inside_beam(350, 5, 30))
@@ -59,7 +68,42 @@ class IntegrationsTests(unittest.TestCase):
                 client.find('PU2PTU')
         requests = [call.args[0] for call in urlopen.call_args_list]
         self.assertTrue(all(req.get_method() == 'POST' for req in requests))
+        self.assertTrue(all(req.get_header('User-agent') == QRZ_AGENT for req in requests))
+        self.assertTrue(all(call.kwargs['timeout'] == QRZ_TIMEOUT for call in urlopen.call_args_list))
         self.assertEqual(parse_qs(requests[3].data.decode()), {'s':['test2'], 'callsign':['PU2PTU']})
+
+    def test_qrz_reports_subscription_only_when_location_is_unavailable(self):
+        client = QrzClient('test-user', 'test-password')
+        responses = [
+            b'<Session><Key>test</Key><SubExp>non-subscriber</SubExp></Session>',
+            b'<Session><Key>test</Key></Session>',
+            b'<Session><Key>test</Key></Session><Callsign><call>PY2CAF</call></Callsign>',
+            b'<Session><Key>test</Key></Session><Callsign><grid>GG67aa42</grid></Callsign>',
+            b'<Session><Key>test</Key><SubExp>31 Dec 2099</SubExp></Session><Callsign/>',
+        ]
+        with patch('rotor_network.urlopen', side_effect=[BytesIO(b'<QRZDatabase>' + body + b'</QRZDatabase>')
+                                                       for body in responses]):
+            for _ in range(2):
+                with self.assertRaisesRegex(ValueError, 'qrz_subscription'):
+                    client.find('PY2CAF')
+            self.assertEqual(client.find('PY2CAF'), CallsignTarget('PY2CAF', *locator_center('GG67aa42')))
+            with self.assertRaisesRegex(ValueError, 'qrz_no_location'):
+                client.find('PY2CAF')
+
+    def test_qrz_distinguishes_timeout_connection_and_invalid_responses(self):
+        cases = (
+            (TimeoutError(), 'qrz_timeout'),
+            (URLError(TimeoutError()), 'qrz_timeout'),
+            (URLError('offline'), 'qrz_connection'),
+            (HTTPError('https://xmldata.qrz.com/xml/current/', 401, 'Unauthorized', {}, None), 'qrz_auth'),
+            (HTTPError('https://xmldata.qrz.com/xml/current/', 403, 'Forbidden', {}, None), 'qrz_http_forbidden'),
+            (BytesIO(b'<html>unexpected response</html>'), 'qrz_response'),
+            (BytesIO(b'<QRZDatabase><Session/></QRZDatabase>'), 'qrz_response'),
+        )
+        for response, key in cases:
+            with self.subTest(key=key), patch('rotor_network.urlopen', side_effect=[response]):
+                with self.assertRaisesRegex(ValueError, key):
+                    QrzClient('test-user', 'test-password').find('PY2CAF')
 
 
 @unittest.skipUnless(os.name == 'posix' and pc.serial is not None, 'Requer PTY Linux e pySerial')

@@ -1,4 +1,4 @@
-"""Rotor PU2PTU 1.4.1. Python 3.11+ / Tk / pySerial 3.5.
+"""Rotor PU2PTU 1.4.2. Python 3.11+ / Tk / pySerial 3.5.
 Controle de movimento no Arduino; Windows envia comandos e acompanha estado.
 Execute --simular para experimentar sem hardware. Nao substitui ensaio real.
 """
@@ -24,7 +24,7 @@ except ImportError:
     list_ports = None
 
 from rotor_windows import configure_process, configure_window
-from rotor_geo import MAX_LAT, MAX_LOCATOR_LENGTH, canonical_locator, number
+from rotor_geo import MAX_LAT, MAX_LOCATOR_LENGTH, canonical_locator, number, parse_angle
 from rotor_gs232 import parse_gs_position
 from rotor_map import PRESET_COUNT, SettingsStore, MapPanel, StationPanel
 from rotor_network import QrzClient, inside_beam, n1mm_command, n1mm_socket, normalize_callsign
@@ -33,7 +33,7 @@ from PIL import ImageTk
 
 PWM_LEVELS = (70, 90, 110, 140, 175, 220)
 
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 FIRMWARE_VERSION = "1.2"
 INITIAL_SPEED_DEADLINE = 2.5
 INITIAL_SPEED_RETRY = .5
@@ -58,14 +58,6 @@ CYAN = "#5ed4ee"
 GREEN = "#70dfae"
 RED = "#ff757d"
 JOG_GREEN = "#28634d"
-
-
-def parse_angle(text: str) -> float:
-    """Aceita vírgula decimal; rejeita NaN/infinito e valores fora do curso."""
-    value = float(text.strip().replace(",", "."))
-    if not math.isfinite(value) or not 0 <= value <= 360:
-        raise ValueError("Informe um ângulo de 0° a 360°.")
-    return value
 
 
 @dataclass(frozen=True)
@@ -474,7 +466,7 @@ class RotorApp:
         self.lookup_status = ''
         self.localized = []
         self.log_entries = deque(maxlen=100)
-        self.grid_error = None
+        self.target_error = None
         self.sidebar_width = int(self.map_settings['sidebar_width'])
         self.angle = tk.StringVar()
         self.connection_text, self.azimuth_text = tk.StringVar(), tk.StringVar(value='—°')
@@ -489,6 +481,7 @@ class RotorApp:
         root.geometry('1280x840'); root.minsize(980,720)
         root.protocol('WM_DELETE_WINDOW', self.close)
         self._build()
+        self.render_pointing_modes()
         self.angle.trace_add('write', lambda *_: self._update_enabled())
         self.grid_destination.trace_add('write', self.grid_edited)
         self.callsign.trace_add('write', self.callsign_edited)
@@ -498,7 +491,11 @@ class RotorApp:
             self.calculate_grid(silent=True)
         elif self.map_settings['target_point'] and self.map_panel.station:
             self.preview_target(point=self.map_settings['target_point'], label=self.callsign.get())
-        self.configure_n1mm()
+        try:
+            self.configure_n1mm(self.map_settings)
+        except OSError:
+            pass
+        self._render_connection()
         root.bind_all('<Escape>', self.stop)
         root.bind('<KeyPress-Left>', lambda e:self.key_start(e,-1))
         root.bind('<KeyPress-Right>', lambda e:self.key_start(e,1))
@@ -595,16 +592,26 @@ class RotorApp:
         self.speed_combo.pack(fill='x',pady=(4,2));self.speed_combo.bind('<<ComboboxSelected>>',self.change_speed)
         self._label(self.speed_panel,variable=self.speed_hint,size=9,color=MUTED,anchor='w',
                     wraplength=208,justify='left').pack(fill='x',pady=(0,6))
-        self.target_label=self._label(frame,variable=self.target_text,size=10,color=MUTED,anchor='w',
-                    wraplength=208,justify='left')
-        self.target_label.pack(fill='x')
-        target=tk.Frame(frame,bg=BG);target.pack(fill='x',pady=(5,8))
+        self.pointing_panel = tk.Frame(frame, bg=BG)
+        self.pointing_panel.pack(fill='x')
+        self.pointing_panel.columnconfigure(0, weight=1)
+        self.pointing_blocks = {}
+        for row, mode in enumerate(('angle', 'presets', 'grid', 'qrz')):
+            block = tk.Frame(self.pointing_panel, bg=BG)
+            block.grid(row=row, column=0, sticky='ew')
+            self.pointing_blocks[mode] = block
+
+        angles = self.pointing_blocks['angle']
+        self._label(angles,variable=self.target_text,size=10,color=MUTED,anchor='w',
+                    wraplength=208,justify='left').pack(fill='x')
+        target=tk.Frame(angles,bg=BG);target.pack(fill='x',pady=(5,8))
         self.entry=tk.Entry(target,textvariable=self.angle,font=(self.font_family,16),bg=PANEL,
                             fg=FG,insertbackground=FG,relief='flat',width=6)
         self.entry.pack(side='left',fill='x',expand=True,ipady=4,padx=(0,6));self.entry.bind('<Return>',self.move)
         self.move_button=self._button(target,'point',self.move,color='#23617a');self.move_button.pack(side='right')
-        self._label(frame,'presets',size=10,color=MUTED,anchor='w',wraplength=208).pack(fill='x')
-        memories=tk.Frame(frame,bg=BG)
+        presets = self.pointing_blocks['presets']
+        self._label(presets,'presets',size=10,color=MUTED,anchor='w',wraplength=208).pack(fill='x')
+        memories=tk.Frame(presets,bg=BG)
         memories.pack(fill='x',pady=(3,0))
         memories.columnconfigure((0,1,2),weight=1,uniform='presets')
         self.preset_buttons=[]
@@ -612,31 +619,35 @@ class RotorApp:
             button=self._button(memories,str(index+1),lambda slot=index:self.use_preset(slot))
             button.grid(row=index//3,column=index%3,sticky='ew',padx=1,pady=1)
             self.preset_buttons.append(button)
-        self.save_preset_button=self._button(frame,'preset_save',self.toggle_preset_save,wraplength=208)
+        self.save_preset_button=self._button(presets,'preset_save',self.toggle_preset_save,wraplength=208)
         self.save_preset_button.pack(fill='x',pady=(3,6))
-        self._label(frame,'grid_label',color=MUTED,anchor='w',size=10,
+        grid_block = self.pointing_blocks['grid']
+        self._label(grid_block,'grid_label',color=MUTED,anchor='w',size=10,
                     wraplength=208,justify='left').pack(fill='x',pady=(3,2))
-        grid=tk.Frame(frame,bg=BG);grid.pack(fill='x',pady=(2,4))
+        grid=tk.Frame(grid_block,bg=BG);grid.pack(fill='x',pady=(2,4))
         self.grid_entry=tk.Entry(grid,textvariable=self.grid_destination,font=(self.font_family,12),
                     bg=PANEL,fg=FG,insertbackground=FG,relief='flat',width=7,
                     validate='key',validatecommand=(self.root.register(lambda v:len(v)<=MAX_LOCATOR_LENGTH),'%P'))
         self.grid_entry.pack(side='left',fill='x',expand=True,ipady=4,padx=(0,6))
         self.grid_entry.bind('<Return>',lambda e:self.calculate_grid())
         self.calculate_button=self._button(grid,'calculate',self.calculate_grid);self.calculate_button.pack(side='right')
-        self._label(frame,'callsign_label',color=MUTED,anchor='w',size=10,
+        qrz_block = self.pointing_blocks['qrz']
+        self._label(qrz_block,'callsign_label',color=MUTED,anchor='w',size=10,
                     wraplength=208,justify='left').pack(fill='x',pady=(3,2))
-        lookup=tk.Frame(frame,bg=BG);lookup.pack(fill='x',pady=(2,4))
+        lookup=tk.Frame(qrz_block,bg=BG);lookup.pack(fill='x',pady=(2,4))
         self.callsign_entry=tk.Entry(lookup,textvariable=self.callsign,font=(self.font_family,12),
                     bg=PANEL,fg=FG,insertbackground=FG,relief='flat',width=8)
         self.callsign_entry.pack(side='left',fill='x',expand=True,ipady=4,padx=(0,6))
         self.callsign_entry.bind('<Return>',self.lookup_callsign)
         self.lookup_button=self._button(lookup,'qrz_search',self.lookup_callsign)
         self.lookup_button.pack(side='right')
-        self._label(frame,variable=self.lookup_text,color='#ffd375',anchor='w',justify='left',
+        self._label(qrz_block,variable=self.lookup_text,color='#ffd375',anchor='w',justify='left',
                     wraplength=208,size=9).pack(fill='x')
-        self._label(frame,variable=self.grid_result,color='#ffd375',anchor='w',justify='left',
+        self.target_preview = tk.Frame(self.pointing_panel, bg=BG)
+        self.target_preview.grid(row=len(self.pointing_blocks), column=0, sticky='ew')
+        self._label(self.target_preview,variable=self.grid_result,color='#ffd375',anchor='w',justify='left',
                     wraplength=208,size=10).pack(fill='x',pady=(0,4))
-        actions=tk.Frame(frame,bg=BG);actions.pack(fill='x',pady=(0,7))
+        actions=tk.Frame(self.target_preview,bg=BG);actions.pack(fill='x',pady=(0,7))
         self.grid_move_button=self._button(actions,'point_grid',self.move_grid,color='#23617a',wraplength=240)
         self.grid_move_button.pack(fill='x')
         self.clear_grid_button=self._button(actions,'clear',self.clear_grid)
@@ -712,7 +723,7 @@ class RotorApp:
 
     def _render_speed(self):
         if self.uses_pu2ptu():
-            self.speed_panel.pack(fill='x', before=self.target_label)
+            self.speed_panel.pack(fill='x', before=self.pointing_panel)
         else:
             self.speed_panel.pack_forget()
         level=self.pending_speed[0] if self.pending_speed else self.speed_level
@@ -804,6 +815,10 @@ class RotorApp:
         self.station_panel.lat_entry.focus_set()
 
     def apply_station_settings(self,station,opening,options,credentials):
+        try:
+            self.configure_n1mm(options)
+        except OSError:
+            return False
         changed = options['serial_config'] != self.map_settings['serial_config']
         self.map_settings.update(options)
         if changed and not self.simulate:
@@ -813,9 +828,11 @@ class RotorApp:
             self.qrz = QrzClient(username, password) if username else None
             self.qrz_auth_failed = False
             self.set_lookup_status('')
-        self.configure_n1mm()
+        self._render_connection()
+        self.render_pointing_modes()
         self.map_panel.set_opening(opening)
         self.apply_station(station);self.close_station();self.save_settings()
+        return True
 
     def apply_station(self,station):
         previous_target = self.map_panel.target
@@ -824,7 +841,7 @@ class RotorApp:
         if self.grid_destination.get().strip():self.calculate_grid(silent=True)
         elif previous_target and not previous_target[0]:
             self.preview_target(point=previous_target[1:3], label=label)
-        else:self.grid_error=None;self._render_grid()
+        else:self.target_error=None;self._render_grid()
         self._update_enabled()
 
     def clear_grid(self):
@@ -834,24 +851,48 @@ class RotorApp:
     def grid_edited(self, *_):
         self.lookup_id += 1
         self.set_lookup_status('')
-        self.grid_error = None
+        self.target_error = None
         self.map_panel.set_target()
         self._render_grid()
         self._update_enabled()
         self.map_changed()
 
-    def _render_grid(self):
+    def render_pointing_modes(self):
+        modes = self.map_settings['pointing_modes']
+        for mode, block in self.pointing_blocks.items():
+            (block.grid if modes[mode] else block.grid_remove)()
+
+    def visible_target(self):
         target = self.map_panel.target
-        self.grid_move_button.configure(text=self.t('point_map' if target and not target[0] else 'point_grid'))
-        if self.grid_error:
-            self.grid_result.set(self.t.error(self.grid_error))
+        if target:
+            source = 'grid' if target[0] else ('qrz' if self.map_panel.target_label else 'map')
+            if self.map_settings['pointing_modes'][source]:
+                return target
+        return None
+
+    def _render_grid(self):
+        modes = self.map_settings['pointing_modes']
+        target = self.visible_target()
+        point_to_grid = bool(target[0]) if target else modes['grid']
+        self.grid_move_button.configure(text=self.t('point_grid' if point_to_grid else 'point_map'))
+        summary = ''
+        if self.target_error and modes[self.target_error[0]]:
+            summary = self.t.error(self.target_error[1])
         elif target:
             grid, lat, lon, azimuth, distance = target
             key = 'grid_result' if grid else 'point_result'
             summary = self.t(key, grid=grid, lat=lat, lon=lon, azimuth=azimuth, distance=distance)
-            self.grid_result.set((self.map_panel.target_label + '\n' if self.map_panel.target_label else '') + summary)
-        else:
-            self.grid_result.set(self.t('grid_prompt' if self.map_panel.station else 'grid_initial'))
+            if self.map_panel.target_label:
+                summary = self.map_panel.target_label + '\n' + summary
+        elif modes['grid'] or modes['map']:
+            if not self.map_panel.station:
+                summary = self.t('grid_initial')
+            elif modes['grid'] and modes['map']:
+                summary = self.t('grid_prompt')
+            else:
+                summary = self.t('grid_only_prompt' if modes['grid'] else 'map_only_prompt')
+        self.grid_result.set(summary)
+        (self.target_preview.grid if summary else self.target_preview.grid_remove)()
 
     def calculate_grid(self,*,silent=False):
         if self.map_panel.station is None:
@@ -861,7 +902,7 @@ class RotorApp:
             grid=canonical_locator(self.grid_destination.get())
         except ValueError as exc:
             self.grid_edited()
-            self.grid_error = str(exc)
+            self.target_error = ('grid', str(exc))
             self._render_grid()
             return None
         if grid != self.grid_destination.get():
@@ -869,16 +910,17 @@ class RotorApp:
         return self.preview_target(grid=grid)
 
     def select_map_target(self, lat, lon):
-        if not self.settings_open and self.map_panel.station:
+        if not self.settings_open and self.map_panel.station and self.map_settings['pointing_modes']['map']:
             self.clear_grid()
             self.preview_target(point=(lat, lon))
 
     def preview_target(self, *, grid=None, point=None, label=''):
-        self.grid_error = None
+        self.target_error = None
         try:
             target = self.map_panel.set_target(grid, point=point, label=label)
         except ValueError as exc:
-            self.grid_error = str(exc)
+            source = 'grid' if grid else ('qrz' if label else 'map')
+            self.target_error = (source, str(exc))
             target = None
         self._render_grid()
         self._update_enabled()
@@ -953,9 +995,10 @@ class RotorApp:
     def render_presets(self, allow):
         if not allow:
             self.saving_preset = False
-        for index, (button, angle) in enumerate(zip(self.preset_buttons, self.map_settings['presets'])):
+        entries = zip(self.preset_buttons, self.map_settings['presets'], self.map_settings['preset_names'])
+        for index, (button, angle, name) in enumerate(entries, start=1):
             label = '—' if angle is None else f'{angle:.1f}°'
-            button.configure(text=f'{index + 1}  {label}',
+            button.configure(text=f'{name}\n{label}' if name else f'{index}  {label}',
                              state='normal' if allow and (self.saving_preset or angle is not None) else 'disabled')
         self.save_preset_button.configure(
             text=self.t('cancel' if self.saving_preset else 'preset_save'),
@@ -1008,7 +1051,7 @@ class RotorApp:
         if self.connection_error:
             text += '\n' + self.t.error(self.connection_error)
         if self.map_settings['n1mm_enabled'] and self.n1mm is None:
-            text += '\n' + self.t('n1mm_unavailable')
+            text += '\n' + self.t('n1mm_unavailable', port=self.map_settings['n1mm_port'])
         self.connection_text.set(text)
 
     def toggle_connection(self):
@@ -1075,18 +1118,19 @@ class RotorApp:
     def _update_enabled(self):
         connected=self.link is not None
         allow=self.can_move()
+        modes = self.map_settings['pointing_modes']
         for widget in (self.left_button,self.right_button):
             widget.configure(state='normal' if allow else 'disabled')
-        self.move_button.configure(state='normal' if allow and self.entered_angle() is not None else 'disabled')
-        self.grid_move_button.configure(state='normal' if allow and self.map_panel.target else 'disabled')
-        self.calculate_button.configure(state='disabled' if self.settings_open else 'normal')
-        self.lookup_button.configure(state='disabled' if self.settings_open or self.lookup_busy else 'normal')
+        self.move_button.configure(state='normal' if allow and modes['angle'] and self.entered_angle() is not None else 'disabled')
+        self.grid_move_button.configure(state='normal' if allow and self.visible_target() else 'disabled')
+        self.calculate_button.configure(state='normal' if modes['grid'] and not self.settings_open else 'disabled')
+        self.lookup_button.configure(state='normal' if modes['qrz'] and not (self.settings_open or self.lookup_busy) else 'disabled')
         self.stop_button.configure(state='normal' if connected else 'disabled')
         self.speed_combo.configure(state='readonly' if allow and self.uses_pu2ptu() else 'disabled')
         wait=self.closing_link is not None and self.closing_link.thread.is_alive()
         self.connect_button.configure(text=self.t('disconnect' if connected else 'connect'),
                                       state='disabled' if wait or self.settings_open else 'normal')
-        self.render_presets(allow)
+        self.render_presets(allow and modes['presets'])
 
     def set_jog(self, direction, source=None):
         self.jog, self.jog_source = direction, source
@@ -1158,16 +1202,16 @@ class RotorApp:
             self.link.send(f'MOVE,{value:.3f}')
             self.log_message('move_requested',angle=value)
 
-    def configure_n1mm(self):
-        if self.map_settings['n1mm_enabled'] and self.n1mm is None:
-            try:
-                self.n1mm = n1mm_socket()
-            except OSError:
-                pass
-        elif not self.map_settings['n1mm_enabled'] and self.n1mm is not None:
+    def configure_n1mm(self, settings):
+        listener = None
+        if settings['n1mm_enabled']:
+            port = settings['n1mm_port']
+            if self.n1mm is not None and self.map_settings['n1mm_port'] == port:
+                return
+            listener = n1mm_socket(port)
+        if self.n1mm is not None:
             self.n1mm.close()
-            self.n1mm = None
-        self._render_connection()
+        self.n1mm = listener
 
     def poll_n1mm(self):
         if self.n1mm is None:
