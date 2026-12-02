@@ -2,6 +2,13 @@
 
 As versões do aplicativo Windows e do firmware são independentes.
 
+## Windows 1.4.3 / firmware 1.2 — 02/12/2026
+
+- Validação nativa dos certificados HTTPS do QRZ.com no Windows.
+- Botão **Testar conta** em Configurações para verificar o login e a disponibilidade de localização.
+- Nomes de até sete caracteres e botões de memória com duas linhas e tamanho uniforme.
+- Limites de largura para a barra lateral e o painel de configurações, com campos de memória compactos.
+
 ## Windows 1.4.2 / firmware 1.2 — 01/12/2026
 
 - Diagnósticos específicos na consulta ao QRZ.com, com maior tempo de espera para o serviço XML.

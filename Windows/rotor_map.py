@@ -36,7 +36,7 @@ SIDEBAR_WIDTH = 390
 DEFAULT_CONE_RADIUS = 120
 MIN_CONE_RADIUS, MAX_CONE_RADIUS = 30, 500
 PRESET_COUNT = 6
-PRESET_NAME_LIMIT = 5
+PRESET_NAME_LIMIT = 7
 POINTING_MODES = ('angle', 'presets', 'grid', 'qrz', 'map')
 SHORT_PATH_COLOR, LONG_PATH_COLOR = '#1674d1', '#d32f3f'
 
@@ -86,7 +86,7 @@ class SettingsStore:
         if isinstance(d.get('preset_names'), list):
             for index, name in enumerate(d['preset_names'][:PRESET_COUNT]):
                 if isinstance(name, str):
-                    default['preset_names'][index] = name.strip()[:PRESET_NAME_LIMIT]
+                    default['preset_names'][index] = ' '.join(name.strip().splitlines())[:PRESET_NAME_LIMIT]
         modes = d.get('pointing_modes')
         if isinstance(modes, dict):
             for mode in POINTING_MODES:
@@ -275,7 +275,7 @@ class TileStore:
 class StationPanel(tk.Frame):
     """Configurações dentro da janela principal."""
 
-    def __init__(self, parent, font, translator, apply, cancel, pick, ports):
+    def __init__(self, parent, font, translator, apply, cancel, pick, ports, test_qrz):
         super().__init__(parent, bg=BG, padx=16, pady=12)
         self.t = translator
         self.apply_callback = apply
@@ -294,6 +294,8 @@ class StationPanel(tk.Frame):
         self.qrz_user, self.qrz_password, self.qrz_feedback = tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.original_qrz_user = ''
         self.qrz_status = 'qrz_not_configured'
+        self.qrz_test_status = ''
+        self.qrz_revision = 0
         self.original_station = None
         self.error_text = tk.StringVar()
         self.last_error = None
@@ -419,12 +421,19 @@ class StationPanel(tk.Frame):
                                             show='•', exportselection=False)
         self.qrz_password_entry.pack(anchor='w')
         self.qrz_password_entry.bind('<Return>', lambda event: self.commit())
-        clear_qrz = ttk.Button(qrz, text=self.t('qrz_clear'), command=self.clear_qrz)
-        clear_qrz.pack(anchor='w', pady=(8, 2))
+        qrz_actions = tk.Frame(qrz, bg=BG)
+        qrz_actions.pack(anchor='w', pady=(8, 2))
+        self.qrz_test_button = ttk.Button(qrz_actions, text=self.t('qrz_test'), command=test_qrz)
+        self.qrz_test_button.pack(side='left', padx=(0, 6))
+        self.localized.append((self.qrz_test_button, 'qrz_test'))
+        clear_qrz = ttk.Button(qrz_actions, text=self.t('qrz_clear'), command=self.clear_qrz)
+        clear_qrz.pack(side='left')
         self.localized.append((clear_qrz, 'qrz_clear'))
         self.qrz_status_label = tk.Label(qrz, textvariable=self.qrz_feedback, bg=BG, fg=MUTED,
                                          font=(font, 10), anchor='w', justify='left')
         self.qrz_status_label.pack(fill='x', pady=(5, 0))
+        self.qrz_user.trace_add('write', self.qrz_fields_edited)
+        self.qrz_password.trace_add('write', self.qrz_fields_edited)
 
         def checkbutton(page, key, variable):
             widget = tk.Checkbutton(page, text=self.t(key), variable=variable,
@@ -444,20 +453,19 @@ class StationPanel(tk.Frame):
         field_label(n1mm, 'n1mm_name')
         ttk.Entry(n1mm, textvariable=self.n1mm_name, width=18).pack(anchor='w', pady=(0, 5))
 
-        presets.columnconfigure((1, 2), weight=1, uniform='presets')
         for column, key in enumerate(('preset_angle', 'preset_name'), start=1):
             widget = tk.Label(presets, text=self.t(key), bg=BG, fg=MUTED, font=(font, 10),
                               anchor='w', justify='left')
-            widget.grid(row=0, column=column, sticky='ew', padx=(0, 6))
-            widget.bind('<Configure>', lambda event: event.widget.configure(wraplength=max(55, event.width)))
+            widget.grid(row=0, column=column, sticky='w', padx=(0, 6))
             self.localized.append((widget, key))
         limit_name = (self.register(lambda value: len(value) <= PRESET_NAME_LIMIT), '%P')
         for row, (angle, name) in enumerate(zip(self.preset_angles, self.preset_names), start=1):
             tk.Label(presets, text=str(row), bg=BG, fg=FG, font=(font, 10)).grid(row=row, column=0, padx=(0, 8))
-            angle_entry = ttk.Entry(presets, textvariable=angle, width=8)
-            name_entry = ttk.Entry(presets, textvariable=name, width=8, validate='key', validatecommand=limit_name)
+            angle_entry = ttk.Entry(presets, textvariable=angle, width=5, font='TkFixedFont')
+            name_entry = ttk.Entry(presets, textvariable=name, width=7, font='TkFixedFont',
+                                   validate='key', validatecommand=limit_name)
             for column, widget in enumerate((angle_entry, name_entry), start=1):
-                widget.grid(row=row, column=column, sticky='ew', padx=(0, 6), pady=3)
+                widget.grid(row=row, column=column, sticky='w', padx=(0, 6), pady=3)
                 widget.bind('<Return>', lambda event: self.commit())
             if row == 1:
                 self.first_preset_entry = angle_entry
@@ -563,8 +571,21 @@ class StationPanel(tk.Frame):
 
     def set_qrz_status(self, key):
         self.qrz_status = key
+        self.render_qrz_feedback()
+
+    def set_qrz_test_status(self, key):
+        self.qrz_test_status = key
+        self.render_qrz_feedback()
+
+    def qrz_fields_edited(self, *_):
+        self.qrz_revision += 1
+        self.set_qrz_test_status('')
+
+    def render_qrz_feedback(self):
+        key = self.qrz_test_status or self.qrz_status
         self.qrz_feedback.set(self.t(key))
-        self.qrz_status_label.configure(fg='#ff757d' if key == 'qrz_auth' else MUTED)
+        color = {'qrz_auth': '#ff757d', 'qrz_test_ok': '#70dfae'}.get(key, MUTED)
+        self.qrz_status_label.configure(fg=color)
 
     def clear_qrz(self):
         self.qrz_user.set('')
@@ -580,7 +601,7 @@ class StationPanel(tk.Frame):
     def refresh_language(self):
         for widget, key in self.localized:
             widget.configure(text=self.t(key))
-        self.set_qrz_status(self.qrz_status)
+        self.render_qrz_feedback()
         self.render_error()
 
     def update_mode(self):
@@ -646,7 +667,7 @@ class StationPanel(tk.Frame):
                 angles.append(parse_angle(value) if value else None)
             except ValueError:
                 return self.show_error('presets', 'preset_invalid_angle', slot=slot)
-            name = name.get().strip()
+            name = ' '.join(name.get().strip().splitlines())
             if len(name) > PRESET_NAME_LIMIT:
                 return self.show_error('presets', 'preset_invalid_name', slot=slot)
             names.append(name)

@@ -161,13 +161,14 @@ class UserInterfaceTests(unittest.TestCase):
                 panel.preset_angles[0].set('361')
                 self.assertFalse(panel.commit())
                 panel.preset_angles[0].set('32,5')
-                panel.preset_names[0].set('ABCDEF')
+                panel.preset_names[0].set('ABCDEFGH')
                 self.assertFalse(panel.commit())
-                panel.preset_names[0].set('SERRA')
+                panel.preset_names[0].set('WWWWWWW')
                 self.assertTrue(panel.commit())
-                self.assertEqual(app.preset_buttons[0].cget('text'), 'SERRA\n32.5°')
+                self.assertEqual(app.preset_buttons[0].cget('text'), 'WWWWWWW\n32.5°')
+                self.assertEqual(app.preset_buttons[1].cget('text'), '2\n—')
                 saved = app.settings_store.load()
-                self.assertEqual((saved['presets'][0], saved['preset_names'][0]), (32.5, 'SERRA'))
+                self.assertEqual((saved['presets'][0], saved['preset_names'][0]), (32.5, 'WWWWWWW'))
 
                 app.grid_destination.set('GG67aa42')
                 self.assertIsNotNone(app.calculate_grid())
@@ -197,6 +198,67 @@ class UserInterfaceTests(unittest.TestCase):
                 self.assertTrue(app.stop_button.winfo_ismapped())
                 self.assertFalse(any(app.settings_store.load()['pointing_modes'].values()))
                 self.assertFalse(errors)
+            finally:
+                app.close()
+
+    def test_qrz_account_check_uses_unapplied_credentials_and_ignores_edited_fields(self):
+        from io import BytesIO
+        import ssl
+        import tkinter as tk
+        from unittest.mock import patch
+        from urllib.error import URLError
+        from rotor_map import TileStore
+        from rotor_pc import RotorApp
+
+        def responses(*parts):
+            return [BytesIO(b'<QRZDatabase>' + part + b'</QRZDatabase>') for part in parts]
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            app = RotorApp(root, settings_dir=folder, tile_store=TileStore(Path(folder) / 'tiles', online=False))
+
+            def finish_request():
+                deadline = time.monotonic() + 2
+                while app.lookup_busy and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.005)
+                self.assertFalse(app.lookup_busy)
+
+            try:
+                app.edit_station(section='qrz')
+                panel = app.station_panel
+                panel.qrz_test_button.invoke()
+                self.assertEqual(panel.qrz_test_status, 'qrz_need_both')
+                panel.qrz_user.set('test-user')
+                panel.qrz_password.set('test-password')
+                session = b'<Session><Key>test-key</Key></Session>'
+                position = b'<Callsign><grid>DM32af</grid></Callsign>'
+                limited = b'<Session><Key>test-key</Key><SubExp>non-subscriber</SubExp></Session>'
+                cases = (
+                    ('qrz_test_ok', responses(session, position)),
+                    ('qrz_test_limited', responses(limited, b'<Callsign/>')),
+                    ('qrz_no_location', responses(session, b'<Callsign/>')),
+                    ('qrz_auth', responses(b'<Session><Error>Password incorrect</Error></Session>')),
+                    ('qrz_certificate', [URLError(ssl.SSLCertVerificationError('expired'))]),
+                )
+                for expected, replies in cases:
+                    with self.subTest(status=expected), patch('rotor_network.urlopen', side_effect=replies):
+                        panel.qrz_test_button.invoke()
+                        self.assertEqual(panel.qrz_test_status, 'qrz_testing')
+                        self.assertEqual(str(panel.qrz_test_button.cget('state')), 'disabled')
+                        finish_request()
+                        self.assertEqual(panel.qrz_feedback.get(), app.t(expected))
+                        self.assertIsNone(app.qrz)
+                        self.assertIsNone(app.map_panel.target)
+
+                with patch('rotor_network.urlopen', side_effect=responses(session, position)):
+                    panel.qrz_test_button.invoke()
+                    panel.qrz_password.set('updated-password')
+                    finish_request()
+                    self.assertEqual(panel.qrz_test_status, '')
+                self.assertTrue(panel.commit())
+                self.assertEqual(app.qrz.username, 'test-user')
+                self.assertEqual(panel.qrz_password.get(), '')
             finally:
                 app.close()
 
@@ -504,7 +566,8 @@ class UserInterfaceTests(unittest.TestCase):
 
     def test_fixed_motion_controls_at_windows_dpi_scales(self):
         import tkinter as tk
-        from rotor_map import TileStore
+        from tkinter import font, ttk
+        from rotor_map import SettingsStore, TileStore
         from rotor_pc import RotorApp, Status
 
         for dpi in (96, 120, 144):
@@ -512,17 +575,50 @@ class UserInterfaceTests(unittest.TestCase):
                 root = tk.Tk()
                 initial_scale = root.tk.call('tk', 'scaling')
                 root.tk.call('tk', 'scaling', dpi / 72)
+                store = SettingsStore(folder)
+                settings = store.load()
+                settings['sidebar_width'] = 999
+                settings['preset_names'][0] = 'WWWWWWW'
+                settings['presets'][0] = 359.9
+                store.save(settings)
                 app = RotorApp(root, settings_dir=folder,
                                tile_store=TileStore(Path(folder) / 'tiles', online=False))
                 try:
-                    root.geometry('980x720')
+                    root.geometry('1800x850')
                     app.apply_status(Status(125, 125, 35, 0, 0, 0, None, 0, 0))
                     root.update()
-                    self.assertEqual(app.left_panel.winfo_width(), 390)
-                    sash_x, sash_y = app.body.sash_coord(0)
-                    app.body.sash_place(0, sash_x - 150, sash_y)
+                    self.assertEqual(app.left_panel.winfo_width(), app.sidebar_max_width)
+                    _, sash_y = app.body.sash_coord(0)
+                    app.body.sash_place(0, 1300, sash_y)
                     root.update()
-                    self.assertLess(app.left_panel.winfo_width(), 390)
+                    self.assertEqual(app.left_panel.winfo_width(), app.sidebar_max_width)
+                    app.body.sash_place(0, 0, sash_y)
+                    root.update()
+                    self.assertEqual(app.left_panel.winfo_width(), app.sidebar_min_width)
+                    app.save_sidebar_width()
+                    self.assertEqual(app.sidebar_width, app.sidebar_min_width)
+
+                    widths = [button.winfo_width() for button in app.preset_buttons]
+                    self.assertLessEqual(max(widths) - min(widths), 1)
+                    self.assertEqual(len({button.winfo_height() for button in app.preset_buttons}), 1)
+                    self.assertLessEqual(app.preset_font.measure('WWWWWWW'), widths[0] - 8)
+
+                    app.edit_station(section='presets')
+                    root.update()
+                    panel = app.station_panel
+                    self.assertEqual(panel.winfo_width(), app.settings_max_width)
+                    fields = [widget for widget in panel.sections['presets'].winfo_children()
+                              if isinstance(widget, ttk.Entry)]
+                    self.assertEqual([int(field.cget('width')) for field in fields[:2]], [5, 7])
+                    fixed_font = font.nametofont('TkFixedFont', root=root)
+                    self.assertGreater(fields[0].winfo_width(), fixed_font.measure('301.6'))
+                    self.assertGreater(fields[1].winfo_width(), fixed_font.measure('WWWWWWW'))
+                    field_widths = [field.winfo_width() for field in fields]
+                    root.geometry('980x720')
+                    root.update()
+                    self.assertEqual(panel.winfo_width(), app.right_host.winfo_width())
+                    self.assertEqual([field.winfo_width() for field in fields], field_widths)
+                    app.close_station()
                     app.left_canvas.yview_moveto(1)
                     root.update_idletasks()
                     display = app.motion_label.master

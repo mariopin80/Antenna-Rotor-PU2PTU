@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from http.client import HTTPException
 import re
 import socket
+import ssl
+import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -12,8 +14,9 @@ from rotor_geo import locator_center, number
 
 N1MM_PORT = 12040
 QRZ_URL = 'https://xmldata.qrz.com/xml/current/'
-QRZ_AGENT = 'RotorPU2PTU/1.4.2'
+QRZ_AGENT = 'RotorPU2PTU/1.4.3'
 QRZ_TIMEOUT = 15
+QRZ_TEST_CALL = 'AA7BQ'  # Indicativo de exemplo da especificação XML do QRZ.com.
 
 
 @dataclass(frozen=True)
@@ -95,6 +98,16 @@ def _subscription_limited(root, previous=False):
     ))
 
 
+def _qrz_ssl_context():
+    if sys.platform != 'win32':
+        return None
+    try:
+        from truststore import SSLContext
+    except ImportError as exc:
+        raise ValueError('qrz_tls_setup') from exc
+    return SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
 class QrzClient:
     """Reutiliza a chave do QRZ entre consultas. Credenciais ficam em memória."""
 
@@ -109,7 +122,7 @@ class QrzClient:
         request = Request(QRZ_URL, data=urlencode(fields).encode('ascii'),
                           headers={'Accept': 'application/xml', 'User-Agent': QRZ_AGENT})
         try:
-            with urlopen(request, timeout=QRZ_TIMEOUT) as response:
+            with urlopen(request, timeout=QRZ_TIMEOUT, context=_qrz_ssl_context()) as response:
                 data = response.read(512 * 1024 + 1)
         except HTTPError as exc:
             if exc.code == 401:
@@ -118,8 +131,12 @@ class QrzClient:
                 raise ValueError('qrz_http_forbidden') from exc
             raise ValueError('qrz_unavailable') from exc
         except URLError as exc:
+            if isinstance(exc.reason, ssl.SSLCertVerificationError):
+                raise ValueError('qrz_certificate') from exc
             message = 'qrz_timeout' if isinstance(exc.reason, TimeoutError) else 'qrz_connection'
             raise ValueError(message) from exc
+        except ssl.SSLCertVerificationError as exc:
+            raise ValueError('qrz_certificate') from exc
         except TimeoutError as exc:
             raise ValueError('qrz_timeout') from exc
         except (OSError, HTTPException) as exc:
@@ -135,6 +152,16 @@ class QrzClient:
         if root.tag != 'QRZDatabase':
             raise ValueError('qrz_response')
         return root
+
+    def test_account(self):
+        """Verifica login e acesso à localização em uma sessão independente."""
+        client = QrzClient(self.username, self._password)
+        try:
+            return client.find(QRZ_TEST_CALL)
+        except ValueError as exc:
+            if client._key and str(exc) == 'qrz_subscription':
+                raise ValueError('qrz_test_limited') from exc
+            raise
 
     def _login(self):
         self._key = ''

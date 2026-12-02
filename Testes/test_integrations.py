@@ -3,11 +3,12 @@ from io import BytesIO
 import os
 from pathlib import Path
 import select
+import ssl
 import sys
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs
 
@@ -15,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'Windows'))
 import rotor_pc as pc
 from rotor_geo import locator_center
 from rotor_gs232 import GsPosition, SerialSettings, parse_gs_position
-from rotor_network import (QRZ_AGENT, QRZ_TIMEOUT, CallsignTarget, QrzClient, inside_beam,
+from rotor_network import (QRZ_AGENT, QRZ_TEST_CALL, QRZ_TIMEOUT, CallsignTarget, QrzClient, inside_beam,
                            n1mm_command, parse_udp_port)
 
 
@@ -90,11 +91,37 @@ class IntegrationsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'qrz_no_location'):
                 client.find('PY2CAF')
 
+    def test_qrz_account_test_uses_a_new_session_and_windows_certificate_validation(self):
+        client = QrzClient('test-user', 'test-password')
+        client._key = 'active-session'
+        native_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        truststore = Mock()
+        truststore.SSLContext.return_value = native_context
+        responses = (
+            b'<Session><Key>test-session</Key></Session>',
+            b'<Session><Key>test-session</Key></Session><Callsign><grid>DM32af</grid></Callsign>',
+        )
+        with (patch.dict(sys.modules, {'truststore': truststore}),
+              patch('rotor_network.sys.platform', 'win32'),
+              patch('rotor_network.urlopen', side_effect=[BytesIO(b'<QRZDatabase>' + body + b'</QRZDatabase>')
+                                                         for body in responses]) as urlopen):
+            self.assertEqual(client.test_account(), CallsignTarget(QRZ_TEST_CALL, *locator_center('DM32af')))
+
+        self.assertEqual(client._key, 'active-session')
+        self.assertEqual(truststore.SSLContext.call_count, 2)
+        self.assertTrue(all(call.args == (ssl.PROTOCOL_TLS_CLIENT,) for call in truststore.SSLContext.call_args_list))
+        self.assertTrue(all(call.kwargs['context'] is native_context for call in urlopen.call_args_list))
+        self.assertEqual(parse_qs(urlopen.call_args_list[0].args[0].data.decode())['username'], ['test-user'])
+        self.assertEqual(parse_qs(urlopen.call_args_list[1].args[0].data.decode()),
+                         {'s': ['test-session'], 'callsign': [QRZ_TEST_CALL]})
+
     def test_qrz_distinguishes_timeout_connection_and_invalid_responses(self):
         cases = (
             (TimeoutError(), 'qrz_timeout'),
             (URLError(TimeoutError()), 'qrz_timeout'),
             (URLError('offline'), 'qrz_connection'),
+            (ssl.SSLCertVerificationError('expired'), 'qrz_certificate'),
+            (URLError(ssl.SSLCertVerificationError('expired')), 'qrz_certificate'),
             (HTTPError('https://xmldata.qrz.com/xml/current/', 401, 'Unauthorized', {}, None), 'qrz_auth'),
             (HTTPError('https://xmldata.qrz.com/xml/current/', 403, 'Forbidden', {}, None), 'qrz_http_forbidden'),
             (BytesIO(b'<html>unexpected response</html>'), 'qrz_response'),

@@ -4,7 +4,7 @@
 
 An antenna rotor controller with **Arduino Uno firmware** and a **Windows control and map application**. It reads an analog position sensor, drives a DC motor through a BTS7960/IBT-2 bridge and offers local buttons as well as USB serial control.
 
-**Author:** Mario Pin, PU2PTU · **Windows application:** 1.4.2 · **Arduino firmware:** 1.2
+**Author:** Mario Pin, PU2PTU · **Windows application:** 1.4.3 · **Arduino firmware:** 1.2
 
 ![Windows 1.3.0 interface in simulation](Interface_1.3.png)
 

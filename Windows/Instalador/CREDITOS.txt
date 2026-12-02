@@ -1,4 +1,4 @@
-Rotor PU2PTU 1.3.1
+Rotor PU2PTU 1.4.3
 Autor: Mario Pin - PU2PTU
 
 Este instalador inclui componentes redistribuiveis de terceiros:
@@ -14,7 +14,8 @@ https://www.tcl.tk/software/tcltk/license.html
 pySerial 3.5 - BSD. Licenca completa: LICENSE_PYSERIAL.txt.
 GeographicLib Python 2.1 - MIT.
 Pillow 12.3.0 - MIT-CMU e licencas das bibliotecas incorporadas.
-Os arquivos de licenca de GeographicLib e Pillow estao nas respectivas pastas *.dist-info em pkgs.
+Truststore 0.10.5 - MIT.
+As licencas de GeographicLib, Pillow e Truststore estao nas respectivas pastas *.dist-info em pkgs.
 
 Empacotamento: Pynsist 2.8 e NSIS 3.11.
 https://pynsist.readthedocs.io/

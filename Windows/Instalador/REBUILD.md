@@ -1,10 +1,10 @@
-# Recriar o instalador Windows x64 1.4.2
+# Recriar o instalador Windows x64 1.4.3
 
-Use o instalador `Rotor_PU2PTU_1.4.2_Setup_x64.exe`. Ele inclui o runtime e as dependências.
+Use o instalador `Rotor_PU2PTU_1.4.3_Setup_x64.exe`. Ele inclui o runtime e as dependências.
 
 ## Windows
 
-Instale Python 3.11+ com Launcher e NSIS 3.09 ou superior. Execute `Windows/GERAR_INSTALADOR.bat`. A receita baixa CPython **3.12.10 x64**, Tcl/Tk e três wheels fixados, confere SHA-256 e compila o instalador. A extração administrativa do MSI de Tcl/Tk pode exigir elevação na máquina de compilação.
+Instale Python 3.11+ com Launcher e NSIS 3.09 ou superior. Execute `Windows/GERAR_INSTALADOR.bat`. A receita baixa CPython **3.12.10 x64**, Tcl/Tk e quatro wheels fixados, confere SHA-256 e compila o instalador. A extração administrativa do MSI de Tcl/Tk pode exigir elevação na máquina de compilação.
 
 ## Linux
 

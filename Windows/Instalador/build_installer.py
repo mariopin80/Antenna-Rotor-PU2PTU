@@ -26,6 +26,7 @@ PINNED = {
     "pyserial-3.5-py2.py3-none-any.whl": "c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0",
     "geographiclib-2.1-py3-none-any.whl": "e2a873b9b9e7fc38721ad73d5f4e6c9ed140d428a339970f505c07056997d40b",
     "pillow-12.3.0-cp312-cp312-win_amd64.whl": "a2b55dd6b2a4c4b7d87ffa56bdb33fdc5fdb9a462173861a7bc097f17d91cb09",
+    "truststore-0.10.5-py3-none-any.whl": "9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c",
 }
 
 
@@ -93,7 +94,7 @@ def main() -> None:
         sys.executable, "-m", "pip", "download", "--only-binary=:all:",
         "--no-deps", "--platform", "win_amd64", "--python-version", "3.12",
         "--implementation", "cp", "--abi", "cp312", "--dest", str(wheels),
-        "pyserial==3.5", "geographiclib==2.1", "Pillow==12.3.0",
+        "pyserial==3.5", "geographiclib==2.1", "Pillow==12.3.0", "truststore==0.10.5",
     ], check=True)
     wheel_files = [checked(wheels / name) for name in PINNED if name.endswith(".whl")]
 
@@ -133,7 +134,7 @@ def main() -> None:
                   WINDOWS / "assets/rotor_icon.ico")
     subprocess.run([shutil.which("makensis"), "build/installer.nsi"],
                    cwd=stage, env=env, check=True)
-    installer_name = "Rotor_PU2PTU_1.4.2_Setup_x64.exe"
+    installer_name = "Rotor_PU2PTU_1.4.3_Setup_x64.exe"
     dest = WINDOWS.parent.parent / installer_name
     shutil.copy2(stage / "build" / installer_name, dest)
     manifest = {
