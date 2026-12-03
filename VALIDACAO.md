@@ -1,3 +1,13 @@
+# Validação — Windows 1.5.1 / Arduino 1.2 — 03/12/2026
+
+- 65 testes Python passaram em Linux com Tk 8.6, controladora simulada e portas seriais virtuais. O teste de ícones pela API `WM_GETICON` exige Windows.
+- Em 980 × 720 com escalas de 100%, 125% e 150%, os cinco idiomas exibiram o azimute em 42 pt, os comandos manuais, o campo de ângulo e as seis memórias sem rolagem. Conectar/Desconectar e Configurações couberam lado a lado no cabeçalho do mapa.
+- Eventos de roda sobre campos e botões rolaram apenas o painel sob o ponteiro, sem alterar valores de listas. A roda sobre o mapa ajustou o zoom. Os testes também cobriram a troca entre Grid, Indicativo e DXCC, a prévia compartilhada e a confirmação antes do movimento.
+- Os 25 cenários de firmware passaram com entradas e saídas simuladas.
+- O instalador passou pelo teste de integridade e pela extração com 7-Zip. Foram conferidos a versão PE 1.5.1.0, a arquitetura x64, os ícones, os 12 módulos empacotados, o runtime e os dois launchers. O hash está no [manifesto de build](Windows/Instalador/BUILD_MANIFEST.json).
+
+---
+
 # Validação — Windows 1.5.0 / Arduino 1.2 — 02/12/2026
 
 - 64 testes Python passaram com Tk e portas seriais virtuais em Linux. A consulta nativa `WM_GETICON` exige Windows.

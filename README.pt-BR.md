@@ -4,7 +4,7 @@
 
 Controlador de rotor de antena com **firmware para Arduino Uno** e **aplicativo Windows com mapa**. Lê um sensor analógico de posição, aciona o motor CC por um BTS7960/IBT-2 e permite comando local pelos botões ou remoto pela USB.
 
-**Autor:** Mario Pin, PU2PTU · **Aplicativo Windows:** 1.5.0 · **Firmware Arduino:** 1.2
+**Autor:** Mario Pin, PU2PTU · **Aplicativo Windows:** 1.5.1 · **Firmware Arduino:** 1.2
 
 ![Interface Windows 1.3.0 em simulação](Interface_1.3.png)
 
@@ -54,15 +54,15 @@ As etiquetas `SDA`/`SCL` do TFT indicam **SPI**, não os pinos I²C A4/A5. As sa
 
 1. Baixe o instalador em [Releases](https://github.com/mariopin80/Antenna-Rotor-PU2PTU/releases), ou execute `Windows/INSTALAR.bat` e depois `Windows/INICIAR.bat` a partir dos fontes.
 2. Para o perfil **PU2PTU**, use o [firmware Arduino 1.2](Arduino/rotor_1_2/rotor_1_2.ino) com protocolo serial 2 a 115200 baud. Feche o Monitor Serial antes de conectar.
-3. Abra **Configurações → Comunicação**, selecione o protocolo, a porta e a taxa da controladora, aplique as configurações e clique **Conectar**.
+3. Abra **Configurações → Comunicação**, selecione o protocolo, a porta e a taxa da controladora, aplique as configurações e clique **Conectar** ao lado de **Configurações**.
 
 Para explorar sem hardware, use o atalho instalado **Rotor PU2PTU - Simulacao** ou `Windows/SIMULAR.bat`. Novas regiões do mapa exigem internet; USB e cálculo de grid funcionam sem ela.
 
 ## Como usar
 
 1. Abra **Configurações → Estação** acima do mapa. Informe nome/indicativo e coordenadas WGS84 (Sul/Oeste negativos) ou grid Maidenhead. Uma **abertura total de −3 dB** de 60° desenha ±30° em torno do eixo.
-2. Arraste ou ajuste o zoom para explorar o mapa. Na simulação, experimente ESQ/PARAR/DIR e ajuste o limite de velocidade antes de comandar o motor.
-3. No modo real, segure **ESQ** ou **DIR** para girar e solte para parar. Use **PARAR** ou Esc para cancelar. Digite 0–360° e clique **APONTAR**, ou confira a prévia de um grid ou ponto no mapa e mande apontar.
+2. Arraste o mapa para explorar. A roda do mouse ajusta o zoom sobre o mapa e rola a barra lateral ou as configurações. Na simulação, experimente ESQ/PARAR/DIR e ajuste o limite de velocidade antes de comandar o motor.
+3. No modo real, segure **ESQ** ou **DIR** para girar e solte para parar. Use **PARAR** ou Esc para cancelar. Digite 0–360° e clique **APONTAR**. As opções **Grid**, **Indicativo** e **DXCC** e os cliques no mapa abrem a mesma prévia de destino, com escolha da rota e botão de apontamento.
 4. No controlador físico, segure ESQ/DIR para mover. Pressionar **ambos** durante movimento para imediatamente. Com o rotor já parado, segure ambos por cerca de **2 segundos**, solte, altere o nível com ESQ/DIR e pressione ambos para salvar.
 
 ![Configuração da estação e do feixe na versão 1.3.0](Configuracao_1.3.png)

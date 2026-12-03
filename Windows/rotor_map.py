@@ -13,7 +13,7 @@ import queue
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import webbrowser
@@ -584,9 +584,6 @@ class StationPanel(tk.Frame):
         footer.bind('<Configure>', lambda event: self.error_label.configure(wraplength=max(80, event.width - 16)))
         content.bind('<Configure>', resize)
         self.form.bind('<Configure>', scroll_bounds)
-        self.form.bind('<MouseWheel>', lambda event: self.form.yview_scroll(-int(event.delta / 120), 'units'))
-        self.form.bind('<Button-4>', lambda event: self.form.yview_scroll(-1, 'units'))
-        self.form.bind('<Button-5>', lambda event: self.form.yview_scroll(1, 'units'))
         self.select_section(self.section)
         self.set_qrz_status(self.qrz_status)
         self.update_mode()
@@ -789,7 +786,7 @@ class StationPanel(tk.Frame):
 
 class MapPanel(tk.Frame):
     def __init__(self, parent, font, settings, on_change, on_edit_station, on_select_target,
-                 *, tile_store=None, translator=None):
+                 *, on_connect, connection_text, tile_store=None, translator=None):
         super().__init__(parent, bg=BG, padx=12, pady=12)
         self.font, self.t = font, translator or Translator()
         self.on_change = on_change
@@ -832,14 +829,23 @@ class MapPanel(tk.Frame):
                              disabledforeground='#72808c', font=(font, 10), bd=0,
                              padx=8, pady=6, cursor='hand2')
 
-        head = tk.Frame(self, bg=BG)
+        self.header = head = tk.Frame(self, bg=BG)
         head.grid(row=0, column=0, sticky='ew')
         head.columnconfigure(0, weight=1)
-        self.title_label = tk.Label(head, bg=BG, fg=FG, font=(font, 15, 'bold'),
-                                    anchor='w', justify='left')
-        self.title_label.grid(row=0, column=0, sticky='ew', padx=(0, 6))
-        self.station_button = button(head, '', self.station_action)
-        self.station_button.grid(row=0, column=1, sticky='e')
+        self.title_font = tkfont.Font(root=self, family=font, size=15, weight='bold')
+        self.title_label = tk.Label(head, bg=BG, fg=FG, font=self.title_font, anchor='w', justify='left')
+        self.title_label.grid(row=0, column=0, sticky='ew')
+        self.header_buttons = tk.Frame(head, bg=BG)
+        self.header_buttons.grid(row=0, column=1, sticky='e')
+        self.connect_button = button(self.header_buttons, self.t('connect'), on_connect)
+        self.connect_button.grid(row=0, column=0, padx=(0, 6))
+        self.station_button = button(self.header_buttons, '', self.station_action)
+        self.station_button.grid(row=0, column=1)
+        self.connection_label = tk.Label(head, textvariable=connection_text, bg=BG, fg=MUTED,
+                                         font=(font, 9), anchor='e', justify='right')
+        self.connection_label.grid(row=2, column=0, columnspan=2, sticky='ew')
+        head.bind('<Configure>', self._layout_header)
+        self.header_buttons.bind('<Configure>', self._layout_header)
         station_label = tk.Label(self, textvariable=self.station_text, bg=BG, fg=MUTED,
                                  font=(font, 10), anchor='w', justify='left')
         station_label.grid(row=1, column=0, sticky='ew', pady=(4, 7))
@@ -861,9 +867,6 @@ class MapPanel(tk.Frame):
         self.canvas.grid(row=3, column=0, sticky='nsew')
         self.image_id = self.canvas.create_image(0, 0, anchor='nw')
         self.canvas.bind('<Configure>', lambda event: self.invalidate(True))
-        self.canvas.bind('<MouseWheel>', self.wheel)
-        self.canvas.bind('<Button-4>', lambda event: self.zoom_by(1, (event.x, event.y)))
-        self.canvas.bind('<Button-5>', lambda event: self.zoom_by(-1, (event.x, event.y)))
         self.canvas.bind('<ButtonPress-1>', self.press)
         self.canvas.bind('<B1-Motion>', self.drag)
         self.canvas.bind('<ButtonRelease-1>', self.release)
@@ -891,7 +894,7 @@ class MapPanel(tk.Frame):
                                fg='#8ccde9', font=(font, 9), cursor='hand2', wraplength=180)
         attribution.grid(row=2, column=0, columnspan=2, sticky='e')
         attribution.bind('<Button-1>', lambda event: webbrowser.open('https://www.openstreetmap.org/copyright'))
-        labels = (station_label,)
+        labels = (self.connection_label, station_label)
         for row, variable, color in ((5, self.state_text, MUTED), (6, self.target_text, '#ffd375')):
             label = tk.Label(self, textvariable=variable, bg=BG, fg=color, font=(font, 9),
                              anchor='w', justify='left')
@@ -900,7 +903,6 @@ class MapPanel(tk.Frame):
 
         def resize(event):
             width = max(200, event.width - 24)
-            self.title_label.configure(wraplength=max(70, width - self.station_button.winfo_reqwidth() - 8))
             for widget in (self.center_button, self.fit_button):
                 widget.configure(wraplength=max(72, (width - 100) // 2 - 14))
             for widget in labels:
@@ -913,12 +915,29 @@ class MapPanel(tk.Frame):
     def refresh_language(self):
         self.title_label.configure(text=self.t('station_pick_title' if self.picker else 'map_title'))
         self.station_button.configure(text=self.t('back_config' if self.picker else 'station_settings'))
+        for widget in (self.connect_button, self.connection_label):
+            (widget.grid_remove if self.picker else widget.grid)()
         self.center_button.configure(text=self.t('center_station'))
         self.fit_button.configure(text=self.t('fit_target'))
         self.opacity_text.set(self.t('opacity', value=self.opacity * 100))
         self.radius_text.set(self.t('cone_radius', value=self.beam_radius))
         self.refresh_station_label()
         self.invalidate()
+        self.after_idle(self._layout_header)
+
+    def _layout_header(self, event=None):
+        width = self.header.winfo_width()
+        side_width = width - self.header_buttons.winfo_reqwidth() - 8
+        words = self.title_label.cget('text').split()
+        min_width = max(map(self.title_font.measure, words), default=0) + 4
+        if side_width >= min_width:
+            self.title_label.grid_configure(columnspan=1, padx=(0, 8))
+            self.header_buttons.grid_configure(row=0)
+            self.title_label.configure(wraplength=side_width - 4)
+        else:
+            self.title_label.grid_configure(columnspan=2, padx=0)
+            self.header_buttons.grid_configure(row=1)
+            self.title_label.configure(wraplength=max(1, width - 4))
 
     def refresh_station_label(self):
         station = self.station
@@ -1020,11 +1039,6 @@ class MapPanel(tk.Frame):
             zoomed = zoomed.shifted(factor * (anchor[0] - width / 2),
                                     factor * (anchor[1] - height / 2))
         self.set_view(zoomed)
-        return 'break'
-
-    def wheel(self, event):
-        if event.delta:
-            return self.zoom_by(1 if event.delta > 0 else -1, (event.x, event.y))
         return 'break'
 
     def pan(self, dx, dy):
