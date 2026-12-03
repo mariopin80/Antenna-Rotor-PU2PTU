@@ -1,4 +1,4 @@
-# Rotor PU2PTU — Windows 1.5.0 / Arduino 1.2
+# Rotor PU2PTU — Windows 1.5.1 / Arduino 1.2
 
 Autor: Mario Pin – PU2PTU
 
@@ -8,9 +8,9 @@ O botão **Configurações** dá acesso aos ajustes de estação, comunicação,
 
 1. Feche o aplicativo aberto.
 2. Para usar a controladora PU2PTU com **Arduino Uno**, verifique se o firmware é 1.2. O sketch completo está em `Arduino/rotor_1_2/rotor_1_2.ino` e o guia de gravação em `Arduino/GUIA_FIRMWARE_1.2.md`.
-3. Execute **Rotor_PU2PTU_1.5.0_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
+3. Execute **Rotor_PU2PTU_1.5.1_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
 4. Abra pelo atalho **Rotor PU2PTU**. Para experimentar sem Arduino, use **Rotor PU2PTU - Simulacao** no menu Iniciar.
-5. Abra **Configurações → Comunicação**. Selecione o protocolo, a porta serial e a taxa da controladora. Clique **Aplicar configurações** e depois **Conectar**. Feche o Monitor Serial da IDE antes de abrir uma conexão com o Uno.
+5. Abra **Configurações → Comunicação**. Selecione o protocolo, a porta serial e a taxa da controladora. Clique **Aplicar configurações** e depois **Conectar** ao lado de **Configurações**. Feche o Monitor Serial da IDE antes de abrir uma conexão com o Uno.
 
 O instalador inclui Python, Tcl/Tk e as bibliotecas. O perfil **PU2PTU** utiliza o firmware 1.2 com protocolo USB 2, identificação, telemetria e ajuste de PWM a **115200 baud**. Os perfis **GS-232A** e **GS-232B** sugerem **9600 baud** e usam a posição recebida para o azimute e o cone. Ajuste a taxa conforme a controladora. Os perfis GS-232 controlam azimute por comandos de grau inteiro. As opções DCU-1, EasyComm II e SPID estão descritas na [tabela de perfis seriais](PROTOCOLO.md#perfis-seriais-de-terceiros).
 
@@ -20,7 +20,7 @@ Para executar pelos fontes, instale Python 3.11/3.12 com Tcl/Tk e execute `Windo
 
 ## Painel de comandos e idiomas
 
-A coluna esquerda começa com 390 px na escala padrão. Arraste a divisória para ajustar a largura entre cerca de 260 e 390 px, conforme a escala da tela. O azimute e os botões **ESQ**, **PARAR** e **DIR** ficam na parte fixa. A parte de baixo pode ser rolada. Enquanto você pressiona **ESQ** ou **DIR**, o botão correspondente fica verde.
+A coluna esquerda começa com 390 px na escala padrão. Arraste a divisória para ajustar a largura entre cerca de 260 e 390 px, conforme a escala da tela. O azimute e os botões **ESQ**, **PARAR** e **DIR** ficam na parte fixa. Logo abaixo ficam o campo de ângulo, as seis memórias e a busca de destino. Use a roda do mouse sobre a barra lateral ou sobre as configurações para rolar o painel sob o cursor. Enquanto você pressiona **ESQ** ou **DIR**, o botão correspondente fica verde.
 
 Em **Configurações → Barra lateral**, escolha quais modos aparecem no painel. As opções são **Ângulo**, **Memórias**, **Grid**, **QRZ.com**, **Prefixo / DXCC** e **Mapa**. Desmarcar um modo recolhe seus controles e libera espaço para os demais.
 
@@ -105,21 +105,21 @@ O cone azul acompanha o azimute recebido da controladora. A linha central indica
 
 Com um destino válido, a linha azul indica o **short path** pela geodésica WGS84. A linha vermelha indica o **long path** como o arco maior de um grande círculo. O percurso selecionado aparece em traço sólido, com destaque na legenda.
 
-## Apontar por ângulo, grid ou ponto no mapa
+## Apontar por ângulo ou destino geográfico
 
 Digite um ângulo de 0° a 360° e pressione **APONTAR** ou Enter no campo. Para grid:
 
 1. Configure a estação.
-2. Digite um destino Maidenhead de até 8 caracteres e clique **Calcular** para ver o azimute e a distância.
+2. Selecione **Grid**, digite um destino Maidenhead de até 8 caracteres e clique **Calcular** para ver o azimute e a distância.
 3. Confira o resultado e clique **APONTAR PARA O GRID**.
 
 Para escolher um ponto no mapa, clique onde quer apontar, confira o azimute e a distância e use **APONTAR PARA O DESTINO**. Use o botão **Rota curta (SP) / Rota longa (LP)** para mudar rumo, distância e destaque antes de apontar. Um novo destino começa em SP. As opções de rota também aparecem para grid, QRZ.com, prefixo/DXCC e WSJT-X. O cálculo de ângulo e distância funciona sem internet.
 
 Para configurar ou trocar a conta de busca, abra **Configurações → QRZ.com** e preencha usuário e senha. Clique **Testar conta** para verificar login e acesso à localização pela API XML antes de aplicar. Para trocar só a senha, mantenha o usuário preenchido e digite a nova senha. Para remover a conta, clique **Limpar conta** e aplique. As credenciais ficam em memória durante a execução.
 
-Digite um indicativo em **Destino por indicativo** e clique **Buscar no QRZ**. O QRZ.com pode exigir assinatura para retornar localização pela API. Quando a consulta devolver coordenadas ou grid, confira a estação no mapa e clique **APONTAR PARA O DESTINO**. [Documentação do QRZ.com](https://www.qrz.com/docs/xml/current_spec.html)
+Selecione **Indicativo**, digite o indicativo de destino e clique **Buscar no QRZ**. O QRZ.com pode exigir assinatura para retornar localização pela API. Quando a consulta devolver coordenadas ou grid, confira a estação no mapa e clique **APONTAR PARA O DESTINO**. [Documentação do QRZ.com](https://www.qrz.com/docs/xml/current_spec.html)
 
-Digite um prefixo (por exemplo, `PY2`), parte do nome da entidade ou um código como `DXCC 108` em **Prefixo ou entidade DXCC**. Use **Calcular** ou escolha o resultado na lista. Para uma consulta ambígua, como `3D2`, selecione a entidade antes de confirmar o apontamento. As coordenadas representam uma referência aproximada da entidade.
+Selecione **DXCC** e digite um prefixo (por exemplo, `PY2`), parte do nome da entidade ou um código como `DXCC 108`. Use **Calcular** ou escolha o resultado na lista. Para uma consulta ambígua, como `3D2`, selecione a entidade antes de confirmar o apontamento. As coordenadas representam uma referência aproximada da entidade.
 
 A base offline inclui **CTY.CSV** do projeto Amateur Radio Country Files, mantido por Jim Reisert, AD1C. Para atualizá-la, baixe o `cty.csv` na fonte, salve em `%APPDATA%\RotorPU2PTU\cty.csv` e reabra o programa. O aplicativo usa a base incluída quando o arquivo personalizado estiver ausente ou inválido. [Country Files](https://www.country-files.com/) · [Licença MIT da base](Windows/assets/LICENSE_CTY.txt)
 
@@ -129,7 +129,7 @@ ESQ/DIR giram enquanto pressionados. Soltar, retirar o mouse ou perder o foco so
 
 ## Mapas, conexão e ícone
 
-A porta pode reiniciar o Uno ao abrir. O aplicativo espera a identificação, solicita parada e lê o limite antes de habilitar movimento. Se a resposta inicial do limite faltar, consulta por até 2,5 s e pede reconexão se o prazo expirar. A perda de telemetria aparece como **Estado desconhecido** até restabelecer a comunicação.
+A porta pode reiniciar o Uno ao abrir. O aplicativo espera a identificação, solicita parada e lê o limite antes de habilitar movimento. Se a resposta inicial do limite faltar, consulta por até 2,5 s e pede reconexão se o prazo expirar. A perda de telemetria aparece no estado da conexão, com **Sem telemetria** no visor do azimute até restabelecer a comunicação.
 
 Os mosaicos OpenStreetMap são carregados por duas threads independentes da comunicação serial. O cache local mantém imagens por pelo menos sete dias e revalida por HTTP. Somente a vista atual é solicitada, sem download antecipado de regiões. Sem rede, mosaicos disponíveis continuam aparecendo; áreas ausentes são sinalizadas. O controle USB continua funcionando. O cache não acompanha o pacote, e a atribuição permanece visível no mapa.
 

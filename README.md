@@ -4,7 +4,7 @@
 
 An antenna rotor controller with **Arduino Uno firmware** and a **Windows control and map application**. It reads an analog position sensor, drives a DC motor through a BTS7960/IBT-2 bridge and offers local buttons as well as USB serial control.
 
-**Author:** Mario Pin, PU2PTU · **Windows application:** 1.5.0 · **Arduino firmware:** 1.2
+**Author:** Mario Pin, PU2PTU · **Windows application:** 1.5.1 · **Arduino firmware:** 1.2
 
 ![Windows 1.3.0 interface in simulation](Interface_1.3.png)
 
@@ -54,15 +54,15 @@ The TFT's `SDA`/`SCL` labels refer to **SPI**, not Uno I²C pins A4/A5. Uno digi
 
 1. Download the current installer from [Releases](https://github.com/mariopin80/Antenna-Rotor-PU2PTU/releases) and install it on Windows, or run `Windows/INSTALAR.bat` followed by `Windows/INICIAR.bat` from a source checkout.
 2. For the **PU2PTU** profile, use [Arduino firmware 1.2](Arduino/rotor_1_2/rotor_1_2.ino) with serial protocol 2 at 115200 baud. Close the Arduino Serial Monitor before connecting.
-3. Open **Settings → Communication**, select the controller protocol, COM port and baud rate, then apply the settings and click **Connect**.
+3. Open **Settings → Communication**, select the controller protocol, COM port and baud rate, then apply the settings and click **Connect** next to **Settings**.
 
 To explore the interface without hardware, launch the installed **Rotor PU2PTU - Simulacao** shortcut or run `Windows/SIMULAR.bat`. Map tiles for new areas need internet; USB control and grid calculations do not.
 
 ## Using the controller
 
 1. Select **English** with the language flags if needed. Open **Settings → Station** above the map. Enter station name/callsign and WGS84 coordinates (south/west negative), or a Maidenhead grid. A **full −3 dB beamwidth** of 60° draws ±30° about the pointing axis.
-2. Drag and zoom to explore the map. In simulation, practice LEFT/STOP/RIGHT and set the maximum speed before operating a motor.
-3. In live mode, hold **LEFT** or **RIGHT** for manual motion and release to stop. Use **STOP** or Esc to cancel. Enter 0–360° and select **POINT**, or preview a grid or map point and explicitly point to it.
+2. Drag the map to explore. The mouse wheel zooms over the map and scrolls over the sidebar or Settings. In simulation, practice LEFT/STOP/RIGHT and set the maximum speed before operating a motor.
+3. In live mode, hold **LEFT** or **RIGHT** for manual motion and release to stop. Use **STOP** or Esc to cancel. Enter 0–360° and select **POINT**. The **Grid**, **Callsign** and **DXCC** selector and map clicks share a target preview with a route choice and a pointing button.
 4. From the physical controller, hold LEFT or RIGHT to move. Pressing **both** while moving stops immediately. With the rotor already stopped, hold both for about **2 seconds**, release, select a maximum speed with LEFT/RIGHT and press both to save.
 
 ![Station and beam configuration in version 1.3.0](Configuracao_1.3.png)

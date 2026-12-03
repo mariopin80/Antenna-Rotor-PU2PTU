@@ -22,7 +22,7 @@ WSJTX_PORT = 2237
 WSJTX_MAGIC = 0xADBCCBDA
 WSJTX_TIMEOUT = 45
 QRZ_URL = 'https://xmldata.qrz.com/xml/current/'
-QRZ_AGENT = 'RotorPU2PTU/1.5.0'
+QRZ_AGENT = 'RotorPU2PTU/1.5.1'
 QRZ_TIMEOUT = 15
 QRZ_TEST_CALL = 'AA7BQ'  # Indicativo de exemplo da especificação XML do QRZ.com.
 

@@ -1,10 +1,10 @@
 {
-  "installer": "Rotor_PU2PTU_1.5.0_Setup_x64.exe",
-  "sha256": "9b0173d5f3dd2525f9ee0915672559302ec5d077ccad7a6be070dcf59e0fcfb8",
-  "size_bytes": 16256511,
+  "installer": "Rotor_PU2PTU_1.5.1_Setup_x64.exe",
+  "sha256": "f45476a1b7e07ef95c83c4ae5a8d8e96bc5bad7dd28924e1124f124a11324ade",
+  "size_bytes": 16255572,
   "runtime": "CPython 3.12.10 Windows x64 + Tcl/Tk oficial",
   "application_host": "Python/Rotor_PU2PTU.exe",
-  "application_host_sha256": "bc6773bbc3ce1ce6f19a6f8859690d7692bb4ceb70093ae730cdaf75472a46e9",
+  "application_host_sha256": "ed8375d5e3b56573e5e81e75cd4b983366a595e5eba0e9bda36a6b86452b2e63",
   "inputs_sha256": {
     "python-3.12.10-embed-amd64.zip": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
     "tcltk.msi": "55c96ffad69b1c834aa52e11b9ce41637a178ba6ad6607e83956044834276e2a",

@@ -60,6 +60,8 @@ class UserInterfaceTests(unittest.TestCase):
                         self.assertTrue(app.station_panel.commit())
                     open_default.assert_called_once_with(N1MM_PORT, "127.0.0.1")
                 self.assertEqual(app.settings_store.load()['serial_config'], SerialSettings('GS-232B', 'COM7', 9600))
+                self.assertEqual(app.map_panel.connect_button.cget('text'), app.t('disconnect'))
+                self.assertEqual(app.connection_text.get(), app.t('simulation'))
                 app.map_panel.station_button.invoke()
                 pump()
                 self.assertEqual(app.station_panel.section, 'connection')
@@ -115,6 +117,7 @@ class UserInterfaceTests(unittest.TestCase):
 
                 app.grid_destination.set('GG67aa42')
                 self.assertIsNotNone(app.calculate_grid())
+                self.assertEqual(app.map_panel.target_source, 'grid')
                 app.map_panel.radius_scale.set(230)
                 pump()
                 self.assertEqual(app.map_panel.beam_radius, 230)
@@ -129,14 +132,27 @@ class UserInterfaceTests(unittest.TestCase):
 
                 app.qrz = Mock()
                 app.qrz.find.return_value = CallsignTarget('PY2ABC', -22.6, -46.8)
+                app.lookup_mode_buttons['qrz'].invoke()
+                root.update_idletasks()
+                self.assertTrue(app.pointing_blocks['qrz'].winfo_ismapped())
+                self.assertFalse(app.pointing_blocks['grid'].winfo_ismapped())
+                self.assertEqual(app.map_panel.target_source, 'grid')
                 app.callsign.set('py2abc')
                 app.lookup_button.invoke()
                 pump()
                 self.assertEqual(app.map_panel.target_label, 'PY2ABC')
+                self.assertIn('PY2ABC', app.grid_result.get())
                 self.assertEqual(app.link.mode, 0)
                 self.assertEqual(app.grid_move_button.cget('state'), 'normal')
                 app.grid_move_button.invoke()
                 self.assertEqual(app.link.mode, 3)
+                app.map_panel.connect_button.invoke()
+                self.assertIsNone(app.link)
+                self.assertEqual(app.map_panel.connect_button.cget('text'), app.t('connect'))
+                self.assertEqual(app.connection_text.get(), app.t('disconnected'))
+                app.map_panel.connect_button.invoke()
+                pump()
+                self.assertTrue(app.ready)
                 self.assertFalse(errors)
             finally:
                 app.close()
@@ -172,11 +188,14 @@ class UserInterfaceTests(unittest.TestCase):
 
                 app.grid_destination.set('GG67aa42')
                 self.assertIsNotNone(app.calculate_grid())
+                app.lookup_mode_buttons['qrz'].invoke()
                 app.edit_station(section='sidebar')
                 panel.pointing_modes['qrz'].set(False)
                 self.assertTrue(panel.commit())
                 root.update_idletasks()
                 self.assertFalse(app.pointing_blocks['qrz'].winfo_ismapped())
+                self.assertFalse(app.lookup_mode_buttons['qrz'].winfo_ismapped())
+                self.assertEqual(app.lookup_mode.get(), 'grid')
                 self.assertTrue(app.pointing_blocks['grid'].winfo_ismapped())
                 self.assertIsNotNone(app.visible_target())
 
@@ -188,6 +207,7 @@ class UserInterfaceTests(unittest.TestCase):
                 app.select_map_target(-22, -47)
                 self.assertIsNotNone(app.visible_target())
                 root.update_idletasks()
+                self.assertFalse(app.lookup_panel.winfo_ismapped())
                 self.assertTrue(app.target_preview.winfo_ismapped())
 
                 app.edit_station(section='sidebar')
@@ -431,7 +451,7 @@ class UserInterfaceTests(unittest.TestCase):
                 self.assertIsNone(app.map_panel.target)
                 app.disconnect('reason_3')
                 self.assertIsNone(app.map_panel.azimuth)
-                self.assertEqual(app.motion_text.get(), app.t('unknown_motion'))
+                self.assertEqual(app.motion_text.get(), app.t('no_telemetry'))
                 self.assertEqual(app.move_button.cget('state'), 'disabled')
                 self.assertFalse(errors)
             finally:
@@ -566,6 +586,7 @@ class UserInterfaceTests(unittest.TestCase):
     def test_fixed_motion_controls_at_windows_dpi_scales(self):
         import tkinter as tk
         from tkinter import font, ttk
+        from rotor_i18n import LANGUAGES
         from rotor_map import SettingsStore, TileStore
         from rotor_pc import RotorApp, Status
 
@@ -618,11 +639,28 @@ class UserInterfaceTests(unittest.TestCase):
                     self.assertEqual(panel.winfo_width(), app.right_host.winfo_width())
                     self.assertEqual([field.winfo_width() for field in fields], field_widths)
                     app.close_station()
+                    app.body.sash_place(0, app.sidebar_max_width, sash_y)
+                    app.left_canvas.yview_moveto(0)
+                    for language in LANGUAGES:
+                        app.set_language(language)
+                        root.update()
+                        canvas = app.left_canvas
+                        for control in (app.entry, app.move_button, *app.preset_buttons):
+                            self.assertTrue(control.winfo_ismapped())
+                            self.assertLessEqual(control.winfo_rooty() + control.winfo_height(),
+                                                 canvas.winfo_rooty() + canvas.winfo_height())
+                        header = app.map_panel
+                        self.assertLess(header.connect_button.winfo_rootx(), header.station_button.winfo_rootx())
+                        for button in (header.connect_button, header.station_button):
+                            self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
+                            self.assertLessEqual(button.winfo_rootx() + button.winfo_width(),
+                                                 header.winfo_rootx() + header.winfo_width())
                     app.left_canvas.yview_moveto(1)
                     root.update_idletasks()
                     display = app.motion_label.master
                     azimuth = next(widget for widget in display.winfo_children()
                                    if str(widget.cget('textvariable')) == str(app.azimuth_text))
+                    self.assertEqual(font.Font(root=root, font=azimuth.cget('font')).cget('size'), 42)
                     self.assertGreaterEqual(azimuth.winfo_width(), azimuth.winfo_reqwidth())
                     for button in (app.left_button, app.stop_button, app.right_button):
                         self.assertLess(button.winfo_rooty() + button.winfo_height(),
@@ -630,6 +668,79 @@ class UserInterfaceTests(unittest.TestCase):
                 finally:
                     root.tk.call('tk', 'scaling', initial_scale)
                     app.close()
+
+    def test_mouse_wheel_scrolls_only_the_panel_under_the_pointer(self):
+        import tkinter as tk
+        from rotor_geo import Station
+        from rotor_map import TileStore
+        from rotor_pc import RotorApp
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            initial_scale = root.tk.call('tk', 'scaling')
+            root.tk.call('tk', 'scaling', 144 / 72)
+            app = RotorApp(root, settings_dir=folder,
+                           tile_store=TileStore(Path(folder) / 'tiles', online=False))
+
+            def wheel(widget, over, delta):
+                widget.event_generate('<MouseWheel>', delta=delta,
+                                      rootx=over.winfo_rootx() + over.winfo_width() // 2,
+                                      rooty=over.winfo_rooty() + over.winfo_height() // 2)
+                root.update_idletasks()
+
+            try:
+                root.geometry('980x720')
+                app.apply_station(Station.from_values('PU2PTU', grid='GG66dr'))
+                app.grid_destination.set('GG67aa')
+                app.calculate_grid()
+                root.update()
+                left, panel = app.left_canvas, app.station_panel
+                self.assertLess(left.yview()[1], 1)
+                fixed_stop_y = app.stop_button.winfo_rooty()
+                zoom = app.map_panel.current_view().zoom
+                wheel(app.entry, app.entry, -120)
+                sidebar_scroll = left.yview()
+                self.assertGreater(sidebar_scroll[0], 0)
+                self.assertEqual(app.stop_button.winfo_rooty(), fixed_stop_y)
+                self.assertEqual(app.map_panel.current_view().zoom, zoom)
+
+                # Wheel events sent to a focused field still use the pointer position.
+                wheel(app.entry, app.map_panel.canvas, 120)
+                self.assertEqual(left.yview(), sidebar_scroll)
+                self.assertGreater(app.map_panel.current_view().zoom, zoom)
+                wheel(app.stop_button, app.stop_button, 120)
+                self.assertEqual(left.yview()[0], 0)
+
+                app.edit_station(section='station')
+                panel.name.set('Rascunho')
+                root.update()
+                self.assertLess(panel.form.yview()[1], 1)
+                wheel(app.entry, panel.name_entry, -120)
+                station_scroll = panel.form.yview()
+                self.assertGreater(station_scroll[0], 0)
+                self.assertEqual(left.yview()[0], 0)
+                self.assertEqual(panel.name.get(), 'Rascunho')
+                wheel(panel.name_entry, app.stop_button, -120)
+                self.assertGreater(left.yview()[0], 0)
+                self.assertEqual(panel.form.yview(), station_scroll)
+
+                panel.select_section('connection')
+                root.update()
+                protocol, baud = panel.protocol.get(), panel.baud.get()
+                wheel(panel.protocol_combo, panel.protocol_combo, -120)
+                self.assertEqual((panel.protocol.get(), panel.baud.get()), (protocol, baud))
+
+                if root.tk.call('tk', 'windowingsystem') == 'x11':
+                    app.close_station()
+                    left.yview_moveto(0)
+                    root.update()
+                    app.entry.event_generate('<Button-5>', x=10, y=10,
+                                             rootx=app.entry.winfo_rootx() + 10,
+                                             rooty=app.entry.winfo_rooty() + 10)
+                    self.assertGreater(left.yview()[0], 0)
+            finally:
+                root.tk.call('tk', 'scaling', initial_scale)
+                app.close()
 
 
 if __name__=='__main__':unittest.main()

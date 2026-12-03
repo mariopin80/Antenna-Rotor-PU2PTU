@@ -2,6 +2,14 @@
 
 As versões do aplicativo Windows e do firmware são independentes.
 
+## Windows 1.5.1 / firmware 1.2 — 03/12/2026
+
+- Rolagem por roda do mouse na barra lateral e nas configurações. Sobre o mapa, a roda ajusta o zoom. #46
+- Botão e estado da conexão ao lado de Configurações no cabeçalho do mapa. #47
+- Remoção do subtítulo de controle de azimute e redução da altura do visor, com o valor numérico em 42 pt. #48 #49
+- Campo de ângulo e seis memórias acima dos ajustes, com azimute e comandos manuais sempre visíveis. #50
+- Seletor Grid, Indicativo e DXCC com prévia compartilhada com o mapa e escolha da rota antes de confirmar. #50
+
 ## Windows 1.5.0 / firmware 1.2 — 02/12/2026
 
 - Recepção N1MM+ por IPv4 local ou LAN, indicação do último comando e retorno opcional de posição. #36

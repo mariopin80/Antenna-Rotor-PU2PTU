@@ -1,4 +1,4 @@
-"""Rotor PU2PTU 1.5.0. Python 3.11+ / Tk / pySerial 3.5.
+"""Rotor PU2PTU 1.5.1. Python 3.11+ / Tk / pySerial 3.5.
 Controle de movimento no Arduino; Windows envia comandos e acompanha estado.
 Execute --simular para experimentar sem hardware. Nao substitui ensaio real.
 """
@@ -35,10 +35,11 @@ from PIL import ImageTk
 
 PWM_LEVELS = (70, 90, 110, 140, 175, 220)
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 FIRMWARE_VERSION = "1.2"
 SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH = 260, 390
 SETTINGS_MAX_WIDTH, MAP_MIN_WIDTH = 760, 340
+LOOKUP_MODES = {'grid': 'pointing_grid', 'qrz': 'pointing_callsign', 'dxcc': 'DXCC'}
 INITIAL_SPEED_DEADLINE = 2.5
 INITIAL_SPEED_RETRY = .5
 MODES = range(6)
@@ -476,7 +477,7 @@ class RotorApp:
         self.display_scale = root.winfo_fpixels('1i') / 96
         self.angle = tk.StringVar()
         self.connection_text, self.azimuth_text = tk.StringVar(), tk.StringVar(value='—°')
-        self.cardinal_text, self.motion_text = tk.StringVar(), tk.StringVar()
+        self.motion_text, self.tracking_text = tk.StringVar(), tk.StringVar()
         self.detail_text, self.target_text = tk.StringVar(), tk.StringVar()
         self.speed_value, self.speed_hint = tk.StringVar(), tk.StringVar()
         self.grid_destination = tk.StringVar(value=self.map_settings['target_grid'])
@@ -484,6 +485,7 @@ class RotorApp:
         self.callsign = tk.StringVar(value=self.map_settings['target_label']
                                      if self.map_settings['target_source'] in ('', 'qrz') else '')
         self.lookup_text = tk.StringVar()
+        self.lookup_mode = tk.StringVar(value=self.map_settings['target_source'] or 'grid')
         self.integration_text = tk.StringVar()
         self.dxcc_query, self.dxcc_text = tk.StringVar(), tk.StringVar()
         self.dxcc_error = ''
@@ -495,6 +497,7 @@ class RotorApp:
         root.geometry('1280x840'); root.minsize(980,720)
         root.protocol('WM_DELETE_WINDOW', self.close)
         self._build(tile_store)
+        self._bind_panel_wheel()
         self.render_pointing_modes()
         self.angle.trace_add('write', lambda *_: self._update_enabled())
         self.grid_destination.trace_add('write', self.grid_edited)
@@ -553,7 +556,7 @@ class RotorApp:
         self.left_panel = tk.Frame(self.body, bg=BG)
         self.left_panel.columnconfigure(0, weight=1)
         self.left_panel.rowconfigure(1, weight=1)
-        self.left_header = header = tk.Frame(self.left_panel, bg=BG, padx=12, pady=10)
+        self.left_header = header = tk.Frame(self.left_panel, bg=BG, padx=12, pady=7)
         header.grid(row=0, column=0, columnspan=2, sticky='ew')
         self.left_canvas = tk.Canvas(self.left_panel, bg=BG, bd=0, highlightthickness=0, height=160)
         self.left_canvas.grid(row=1, column=0, sticky='nsew')
@@ -567,7 +570,8 @@ class RotorApp:
         self.right_host=tk.Frame(self.body,bg=BG)
         self.right_host.columnconfigure(0,weight=1);self.right_host.rowconfigure(0,weight=1)
         self.map_panel=MapPanel(self.right_host,self.font_family,self.map_settings,self.map_changed,
-                        self.edit_station,self.select_map_target,tile_store=tile_store,translator=self.t)
+                        self.edit_station,self.select_map_target, on_connect=self.toggle_connection,
+                        connection_text=self.connection_text, tile_store=tile_store,translator=self.t)
         self.map_panel.grid(row=0,column=0,sticky='nsew')
         self.station_panel=StationPanel(self.right_host,self.font_family,self.t,
                                       self.apply_station_settings,self.close_station,
@@ -576,23 +580,20 @@ class RotorApp:
         self.station_panel.grid(row=0,column=0,sticky='nsw');self.station_panel.grid_remove()
         self.settings_max_width = round(SETTINGS_MAX_WIDTH * self.display_scale)
         self.right_host.bind('<Configure>', self._resize_settings)
-        self._label(header,'ROTOR · PU2PTU',size=16,anchor='w',wraplength=240).pack(fill='x')
-        self._label(header,'subtitle',size=10,color=MUTED,anchor='w',wraplength=240).pack(fill='x',pady=(0,6))
-        self.connect_button=self._button(header,'connect',self.toggle_connection)
-        self.connect_button.pack(anchor='w')
-        self._label(header,variable=self.connection_text,size=9,color=MUTED,anchor='w',
-                    justify='left',wraplength=240).pack(fill='x',pady=(4,7))
-        display=tk.Frame(header,bg=PANEL,pady=5);display.pack(fill='x')
-        self._label(display,'current_azimuth',size=10,color=MUTED).pack()
+        self._label(header,'ROTOR · PU2PTU',size=16,anchor='w').pack(fill='x',pady=(0,4))
+        display = tk.Frame(header, bg=PANEL, pady=3)
+        display.pack(fill='x')
+        self._label(display,'current_azimuth',size=9,color=MUTED).pack()
         azimuth_label = self._label(display,variable=self.azimuth_text,size=42,color=CYAN)
         azimuth_label.pack()
-        self._label(display,variable=self.cardinal_text,size=13,color='#ffd375').pack()
-        self.motion_label=self._label(display,variable=self.motion_text,size=10,color=GREEN,
-                                      wraplength=196,justify='center')
-        self.motion_label.pack(pady=(4,0))
-        self.bar=tk.Canvas(header,bg=BG,height=24,bd=0,highlightthickness=0)
-        self.bar.pack(fill='x',pady=(9,0));self.bar.bind('<Configure>',lambda e:self.draw_bar())
-        controls=tk.Frame(header,bg=BG);controls.pack(fill='x',pady=(7,4))
+        self.motion_label = self._label(display, variable=self.motion_text, size=9, color=GREEN,
+                                        wraplength=208, justify='center')
+        self.motion_label.pack()
+        self.bar = tk.Canvas(display, bg=PANEL, height=13, bd=0, highlightthickness=0)
+        self.bar.bind('<Configure>', lambda event: self.draw_bar())
+        self.tracking_label = self._label(display, variable=self.tracking_text, size=9, color=CYAN,
+                                          wraplength=208, justify='center')
+        controls=tk.Frame(header,bg=BG);controls.pack(fill='x',pady=(6,2))
         controls.columnconfigure((0,1,2),weight=1,uniform='buttons')
         self.left_button=self._button(controls,'left');self.left_button.grid(row=0,column=0,sticky='ew',padx=(0,3))
         self.stop_button=self._button(controls,'stop',self.stop,color='#963d4a');self.stop_button.grid(row=0,column=1,sticky='ew',padx=2)
@@ -602,7 +603,7 @@ class RotorApp:
         for button,direction in ((self.left_button,-1),(self.right_button,1)):
             button.bind('<ButtonPress-1>',lambda e,d=direction:self.start_jog(d,'mouse'))
             button.bind('<Leave>',lambda e:self.release_jog() if self.jog_source=='mouse' else None)
-        self._label(header,'hold_hint',size=9,color=MUTED,wraplength=240,justify='left').pack(fill='x')
+        self._label(header,'hold_hint',size=8,color=MUTED,wraplength=240,justify='left').pack(fill='x')
         azimuth_font = tkfont.Font(root=self.root, font=azimuth_label.cget('font'))
         button_font = tkfont.Font(root=self.root, font=self.stop_button.cget('font'))
         button_text = max(button_font.measure(label) for key in ('left', 'stop', 'right') for label in TEXT[key])
@@ -616,28 +617,11 @@ class RotorApp:
         self.body.bind('<Configure>', self._limit_sidebar)
         self.body.bind('<ButtonRelease-1>', lambda event: self.root.after_idle(self.save_sidebar_width), add='+')
         header.bind('<Configure>', self._resize_left)
-        self.integration_panel = tk.Frame(frame, bg=BG)
-        self.integration_panel.pack(fill='x')
-        self._label(self.integration_panel, variable=self.integration_text, size=9, color=MUTED,
-                    anchor='w', wraplength=220, justify='left').pack(fill='x')
-        self.wsjtx_preview_button = self._button(self.integration_panel, 'wsjtx_preview',
-                                                 self.preview_wsjtx, wraplength=208)
-        self.rearm_button = self._button(self.integration_panel, 'tracking_rearm',
-                                         self.rearm_tracking, wraplength=208)
-        self.speed_panel=tk.Frame(frame,bg=BG)
-        self.speed_panel.pack(fill='x')
-        self._label(self.speed_panel,'max_speed',size=10,color=MUTED,anchor='w',wraplength=208).pack(fill='x')
-        self.speed_combo=ttk.Combobox(self.speed_panel,textvariable=self.speed_value,state='disabled',width=16)
-        self.speed_combo.pack(fill='x',pady=(4,2));self.speed_combo.bind('<<ComboboxSelected>>',self.change_speed)
-        self._label(self.speed_panel,variable=self.speed_hint,size=9,color=MUTED,anchor='w',
-                    wraplength=208,justify='left').pack(fill='x',pady=(0,6))
         self.pointing_panel = tk.Frame(frame, bg=BG)
         self.pointing_panel.pack(fill='x')
         self.pointing_panel.columnconfigure(0, weight=1)
-        self.park_button = self._button(frame, 'park', self.park, wraplength=208)
-        self.park_button.pack(fill='x', before=self.pointing_panel, pady=(3, 5))
         self.pointing_blocks = {}
-        for row, mode in enumerate(('angle', 'presets', 'grid', 'qrz', 'dxcc')):
+        for row, mode in enumerate(('angle', 'presets')):
             block = tk.Frame(self.pointing_panel, bg=BG)
             block.grid(row=row, column=0, sticky='ew')
             self.pointing_blocks[mode] = block
@@ -645,7 +629,7 @@ class RotorApp:
         angles = self.pointing_blocks['angle']
         self._label(angles,variable=self.target_text,size=10,color=MUTED,anchor='w',
                     wraplength=208,justify='left').pack(fill='x')
-        target=tk.Frame(angles,bg=BG);target.pack(fill='x',pady=(5,8))
+        target=tk.Frame(angles,bg=BG);target.pack(fill='x',pady=(3,6))
         self.entry=tk.Entry(target,textvariable=self.angle,font=(self.font_family,16),bg=PANEL,
                             fg=FG,insertbackground=FG,relief='flat',width=6)
         self.entry.pack(side='left',fill='x',expand=True,ipady=4,padx=(0,6));self.entry.bind('<Return>',self.move)
@@ -666,6 +650,26 @@ class RotorApp:
         memories.rowconfigure((0, 1), minsize=self.preset_buttons[0].winfo_reqheight() + 2)
         self.save_preset_button=self._button(presets,'preset_save',self.toggle_preset_save,wraplength=208)
         self.save_preset_button.pack(fill='x',pady=(3,6))
+
+        self.lookup_panel = tk.Frame(self.pointing_panel, bg=BG)
+        self.lookup_panel.grid(row=2, column=0, sticky='ew', pady=(3, 0))
+        self.lookup_panel.columnconfigure(0, weight=1)
+        selectors = tk.Frame(self.lookup_panel, bg=BG)
+        selectors.grid(row=0, column=0, sticky='ew')
+        self.lookup_mode_buttons = {}
+        for column, (mode, key) in enumerate(LOOKUP_MODES.items()):
+            selector = tk.Radiobutton(selectors, text=self.t(key), value=mode, variable=self.lookup_mode,
+                                      command=self._show_lookup_mode, indicatoron=False, bd=0, pady=5,
+                                      font=(self.font_family, 9), bg=PANEL, fg=FG, selectcolor='#23617a',
+                                      activebackground='#344c61', activeforeground=FG, cursor='hand2')
+            selector.grid(row=0, column=column, sticky='ew', padx=1)
+            selectors.columnconfigure(column, weight=1, uniform='lookup_modes')
+            self.localized.append((selector, key))
+            self.lookup_mode_buttons[mode] = selector
+            block = tk.Frame(self.lookup_panel, bg=BG)
+            block.grid(row=1, column=0, sticky='ew')
+            self.pointing_blocks[mode] = block
+
         grid_block = self.pointing_blocks['grid']
         self._label(grid_block,'grid_label',color=MUTED,anchor='w',size=10,
                     wraplength=208,justify='left').pack(fill='x',pady=(3,2))
@@ -702,16 +706,30 @@ class RotorApp:
         self._label(dxcc_block, variable=self.dxcc_text, color='#ffd375', anchor='w',
                     size=9, wraplength=208, justify='left').pack(fill='x')
         self.target_preview = tk.Frame(self.pointing_panel, bg=BG)
-        self.target_preview.grid(row=len(self.pointing_blocks), column=0, sticky='ew')
+        self.target_preview.grid(row=3, column=0, sticky='ew')
         self._label(self.target_preview,variable=self.grid_result,color='#ffd375',anchor='w',justify='left',
                     wraplength=208,size=10).pack(fill='x',pady=(0,4))
-        actions=tk.Frame(self.target_preview,bg=BG);actions.pack(fill='x',pady=(0,7))
+        self.preview_actions = actions = tk.Frame(self.target_preview, bg=BG)
         self.path_button = self._button(actions, 'short_path', self.toggle_path, wraplength=240)
-        self.path_button.pack(fill='x', pady=(0, 3))
         self.grid_move_button=self._button(actions,'point_grid',self.move_grid,color='#23617a',wraplength=240)
-        self.grid_move_button.pack(fill='x')
         self.clear_grid_button=self._button(actions,'clear',self.clear_grid)
         self.clear_grid_button.pack(fill='x',pady=(3,0))
+
+        self.speed_panel=tk.Frame(frame,bg=BG)
+        self._label(self.speed_panel,'max_speed',size=10,color=MUTED,anchor='w',wraplength=208).pack(fill='x')
+        self.speed_combo=ttk.Combobox(self.speed_panel,textvariable=self.speed_value,state='disabled',width=16)
+        self.speed_combo.pack(fill='x',pady=(4,2));self.speed_combo.bind('<<ComboboxSelected>>',self.change_speed)
+        self._label(self.speed_panel,variable=self.speed_hint,size=9,color=MUTED,anchor='w',
+                    wraplength=208,justify='left').pack(fill='x',pady=(0,6))
+        self.park_button = self._button(frame, 'park', self.park, wraplength=208)
+        self.park_button.pack(fill='x', pady=(3, 5))
+        self.integration_panel = tk.Frame(frame, bg=BG)
+        self._label(self.integration_panel, variable=self.integration_text, size=9, color=MUTED,
+                    anchor='w', wraplength=220, justify='left').pack(fill='x')
+        self.wsjtx_preview_button = self._button(self.integration_panel, 'wsjtx_preview',
+                                                 self.preview_wsjtx, wraplength=208)
+        self.rearm_button = self._button(self.integration_panel, 'tracking_rearm',
+                                         self.rearm_tracking, wraplength=208)
         self._label(frame,variable=self.detail_text,color=MUTED,anchor='w',justify='left',
                     wraplength=208,size=9).pack(fill='x')
         self.log=tk.Text(frame,height=2,width=1,bg=PANEL,fg=MUTED,bd=0,font=(self.font_family,9),
@@ -731,6 +749,38 @@ class RotorApp:
             button.pack()
             marker=tk.Frame(wrapper,height=2,bg=BG);marker.pack(fill='x')
             self.flag_buttons[language]=(button,marker)
+
+    def _bind_panel_wheel(self):
+        # Run before the Tk class bindings, which may change a combobox selection.
+        tag = 'RotorPanelWheel'
+        widgets = [self.root]
+        while widgets:
+            widget = widgets.pop()
+            widget.bindtags((tag, *widget.bindtags()))
+            widgets.extend(widget.winfo_children())
+        self.root.bind_class(tag, '<MouseWheel>', self._panel_wheel)
+        self.root.bind_class(tag, '<Button-4>', lambda event: self._panel_wheel(event, -1))
+        self.root.bind_class(tag, '<Button-5>', lambda event: self._panel_wheel(event, 1))
+
+    def _panel_wheel(self, event, units=0):
+        if not units:
+            if not event.delta:
+                return 'break'
+            units = max(1, abs(event.delta) // 120) * (-1 if event.delta > 0 else 1)
+        # Tk can deliver a wheel event to the focused widget on Windows.
+        pointer = str(self.root.tk.call('winfo', 'containing', '-displayof', self.root,
+                                        event.x_root, event.y_root))
+        canvas = self.map_panel.canvas
+        if pointer == str(canvas):
+            anchor = (event.x_root - canvas.winfo_rootx(), event.y_root - canvas.winfo_rooty())
+            return self.map_panel.zoom_by(1 if units < 0 else -1, anchor)
+        for panel, canvas in ((self.left_panel, self.left_canvas), (self.station_panel, self.station_panel.form)):
+            if pointer == str(panel) or pointer.startswith(f'{panel}.'):
+                start, end = canvas.yview()
+                if end - start < 1:
+                    canvas.yview_scroll(units, 'units')
+                break
+        return 'break'
 
     def _limit_sidebar(self, event):
         # O mínimo do mapa também limita o avanço da divisória para a direita.
@@ -809,9 +859,11 @@ class RotorApp:
 
     def _render_speed(self):
         if self.uses_pu2ptu():
-            self.speed_panel.pack(fill='x', before=self.pointing_panel)
+            self.speed_panel.pack(fill='x', before=self.park_button, pady=(7, 0))
+            self.bar.pack(fill='x', padx=8, pady=(2, 0), after=self.motion_label)
         else:
             self.speed_panel.pack_forget()
+            self.bar.pack_forget()
         level=self.pending_speed[0] if self.pending_speed else self.speed_level
         self.speed_value.set(self.t('speed_value',level=level) if level else '—')
         self.speed_hint.set(self.t('speed_saving') if self.pending_speed else
@@ -963,8 +1015,23 @@ class RotorApp:
 
     def render_pointing_modes(self):
         modes = self.map_settings['pointing_modes']
-        for mode, block in self.pointing_blocks.items():
+        for mode in ('angle', 'presets'):
+            block = self.pointing_blocks[mode]
             (block.grid if modes[mode] else block.grid_remove)()
+        available = [mode for mode in LOOKUP_MODES if modes[mode]]
+        for column, (mode, button) in enumerate(self.lookup_mode_buttons.items()):
+            (button.grid if modes[mode] else button.grid_remove)()
+            button.master.columnconfigure(column, weight=int(modes[mode]))
+        if self.lookup_mode.get() not in available:
+            self.lookup_mode.set(next(iter(available), ''))
+        (self.lookup_panel.grid if available else self.lookup_panel.grid_remove)()
+        self._show_lookup_mode()
+
+    def _show_lookup_mode(self):
+        active = self.lookup_mode.get()
+        for mode in LOOKUP_MODES:
+            block = self.pointing_blocks[mode]
+            (block.grid if mode == active else block.grid_remove)()
         self._render_grid()
 
     def visible_target(self):
@@ -979,15 +1046,14 @@ class RotorApp:
         modes = self.map_settings['pointing_modes']
         target = self.visible_target()
         source = self.map_panel.target_source
-        point_to_grid = bool(target[0]) if target else modes['grid']
-        self.grid_move_button.configure(text=self.t('point_grid' if point_to_grid else 'point_map'))
+        self.grid_move_button.configure(text=self.t('point_grid' if target and target[0] else 'point_map'))
         self.path_button.configure(text=self.t('path_toggle', path=self.t(
             'long_path' if self.map_panel.path_index else 'short_path')),
                                    state='normal' if target and not self.settings_open else 'disabled')
         summary = ''
-        if self.target_error and (modes.get(self.target_error[0]) or self.target_error[0] == 'wsjtx'):
-            summary = self.t.error(self.target_error[1])
-        elif target:
+        error = self.target_error
+        show_error = error and (modes.get(error[0]) or error[0] == 'wsjtx')
+        if target:
             grid, lat, lon, azimuth, distance = target
             key = 'grid_result' if grid else 'point_result'
             summary = self.t(key, grid=grid, lat=lat, lon=lon, azimuth=azimuth, distance=distance)
@@ -995,13 +1061,20 @@ class RotorApp:
                 summary = self.map_panel.target_label + '\n' + summary
             if source == 'dxcc':
                 summary = self.t('dxcc_approximate') + '\n' + summary
-        elif modes['grid'] or modes['map']:
-            if not self.map_panel.station:
-                summary = self.t('grid_initial')
-            elif modes['grid'] and modes['map']:
-                summary = self.t('grid_prompt')
-            else:
-                summary = self.t('grid_only_prompt' if modes['grid'] else 'map_only_prompt')
+        if show_error:
+            summary = '\n'.join(filter(None, (summary, self.t.error(error[1]))))
+        elif not target and modes['map'] and not self.lookup_mode.get():
+            summary = self.t('map_only_prompt' if self.map_panel.station else 'grid_initial')
+        if target:
+            self.path_button.pack(fill='x', pady=(0, 3), before=self.clear_grid_button)
+            self.grid_move_button.pack(fill='x', before=self.clear_grid_button)
+        else:
+            self.path_button.pack_forget()
+            self.grid_move_button.pack_forget()
+        if target or show_error:
+            self.preview_actions.pack(fill='x', pady=(0, 7))
+        else:
+            self.preview_actions.pack_forget()
         self.grid_result.set(summary)
         (self.target_preview.grid if summary else self.target_preview.grid_remove)()
 
@@ -1356,8 +1429,8 @@ class RotorApp:
         self.stop_button.configure(state='normal' if connected else 'disabled')
         self.speed_combo.configure(state='readonly' if allow and self.uses_pu2ptu() else 'disabled')
         wait = self.closing_link is not None and self.closing_link.thread.is_alive()
-        self.connect_button.configure(text=self.t('disconnect' if connected else 'connect'),
-                                      state='disabled' if wait or self.settings_open else 'normal')
+        self.map_panel.connect_button.configure(text=self.t('disconnect' if connected else 'connect'),
+                                                state='disabled' if wait or self.settings_open else 'normal')
         self.render_presets(allow and modes['presets'])
 
     def set_jog(self, direction, source=None):
@@ -1754,17 +1827,22 @@ class RotorApp:
             if target and target.call and not target.grid:
                 status += ' · ' + self.t('wsjtx_grid_missing')
             lines.append(f'WSJT-X · {sender[0]} · {status}')
+        tracking = self.t('tracking_owner', host=self.tracking_owner.peer[0]) if self.tracking_owner else ''
+        if tracking != self.tracking_text.get():
+            self.tracking_text.set(tracking)
+            if tracking:
+                self.tracking_label.pack(fill='x')
+            else:
+                self.tracking_label.pack_forget()
         if self.tracking_paused:
             lines.append(self.t('tracking_paused'))
-        elif self.tracking_owner:
-            lines.append(self.t('tracking_owner', host=self.tracking_owner.peer[0]))
         elif self.rotctld and self.rotctld.clients:
             lines.append(self.t('tracking_clients', count=len(self.rotctld.clients)))
         text = '\n'.join(lines)
         if self.integration_text.get() != text:
             self.integration_text.set(text)
         if text:
-            self.integration_panel.pack(fill='x', before=self.park_button, pady=(0, 5))
+            self.integration_panel.pack(fill='x', after=self.park_button, pady=(0, 5))
         else:
             self.integration_panel.pack_forget()
         if self.wsjtx is not None:
@@ -1784,19 +1862,19 @@ class RotorApp:
         self.bar.delete('all');width=max(100,self.bar.winfo_width())
         if not self.uses_pu2ptu():
             return
-        self.bar.create_rectangle(2,4,width-2,20,outline=MUTED,width=1)
+        self.bar.create_rectangle(2, 2, width-2, 11, outline=MUTED, width=1)
         if isinstance(self.last_state,Status):
             fraction=self.last_state.bar/100;x=5+fraction*(width-22)
             color=RED if fraction<.04 or fraction>.96 else GREEN
-            self.bar.create_rectangle(x,7,x+12,17,fill=color,outline='')
+            self.bar.create_rectangle(x, 4, x+12, 9, fill=color, outline='')
 
     def _render_status(self):
         state=self.last_state
         if state is None:
             no_feedback = self.ready and not self.has_position_feedback()
-            self.cardinal_text.set(self.t('position_unavailable' if no_feedback else
-                                          'no_telemetry' if self.link is None else 'waiting_rotor'))
-            self.motion_text.set(self.t('unknown_motion'));self.target_text.set(self.t('target_label'))
+            self.motion_text.set(self.t('position_unavailable' if no_feedback else
+                                        'no_telemetry' if self.link is None else 'waiting_rotor'))
+            self.target_text.set(self.t('target_label'))
             self.motion_label.configure(fg=MUTED)
             detail = ('select_port' if self.link is None else
                       'verifying' if self.uses_pu2ptu() else 'gs_verifying')
@@ -1813,12 +1891,12 @@ class RotorApp:
         if self.t.language in ('pt','es'):directions=('N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSO','SO','OSO','O','ONO','NO','NNO')
         elif self.t.language=='de':directions=('N','NNO','NO','ONO','O','OSO','SO','SSO','S','SSW','SW','WSW','W','WNW','NW','NNW')
         elif self.t.language=='ru':directions=('С','ССВ','СВ','ВСВ','В','ВЮВ','ЮВ','ЮЮВ','Ю','ЮЮЗ','ЮЗ','ЗЮЗ','З','ЗСЗ','СЗ','ССЗ')
-        self.cardinal_text.set(directions[sector])
+        cardinal = directions[sector]
         notice = ''
         if self.beam_notice and time.monotonic() < self.beam_notice[1]:
             notice = self.t('n1mm_inside', angle=self.beam_notice[0])
         if not isinstance(state,Status):
-            self.motion_text.set(notice or self.t('unknown_motion'))
+            self.motion_text.set(f'{cardinal} · {notice or self.t("unknown_motion")}')
             self.motion_label.configure(fg=GREEN if notice else MUTED)
             self.target_text.set(self.t('target_label'))
             self.detail_text.set(self.t('gs_position',angle=state.position))
@@ -1827,7 +1905,10 @@ class RotorApp:
         if state.direction:
             count=next((i for i,p in enumerate(PWM_LEVELS,1) if state.pwm<=p),6)
             arrows=('‹' if state.direction<0 else '›')*count
-        self.motion_text.set(notice or self.t(f'mode_{state.mode}')+('  '+arrows if arrows else ''))
+        motion = self.t(f'mode_{state.mode}') + (f'  {arrows}' if arrows else '')
+        if notice and state.mode == 0:
+            motion = notice
+        self.motion_text.set(f'{cardinal} · {motion}')
         self.motion_label.configure(fg=RED if state.mode==4 or state.pwm>=220 else GREEN)
         self.target_text.set(self.t('active_target',target=antenna_azimuth(state.target, self.map_settings['azimuth_offset']),
                                                     remaining=abs(state.target-state.position))
