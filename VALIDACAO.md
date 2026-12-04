@@ -1,3 +1,13 @@
+# Validação — Windows 1.5.2 / Arduino 1.2 — 03/12/2026
+
+- 65 testes Python passaram em Linux com Tk 8.6, controladora simulada e portas seriais virtuais. O teste nativo de ícones usa a API `WM_GETICON` do Windows.
+- Em 980 × 720, nas escalas de 100%, 125% e 150%, a interface foi testada nos cinco idiomas. Os controles do topo couberam na ordem proposta e a confirmação do destino permaneceu acessível ao rolar a lateral.
+- A prévia abaixo do mapa apresentou a rota selecionada e o azimute usado para confirmar o giro. O registro conservou os eventos ao recolher, permitiu rolar o histórico, e a preferência de visibilidade do QRZ.com foi migrada e salva.
+- Os 25 cenários de firmware passaram com entradas e saídas simuladas.
+- O instalador Windows x64 passou pelo teste de integridade, pela extração com 7-Zip e pela conferência da versão PE 1.5.2.0, do runtime, dos ícones, dos dois atalhos e dos 12 módulos empacotados. O hash está no [manifesto de build](Windows/Instalador/BUILD_MANIFEST.json).
+
+---
+
 # Validação — Windows 1.5.1 / Arduino 1.2 — 03/12/2026
 
 - 65 testes Python passaram em Linux com Tk 8.6, controladora simulada e portas seriais virtuais. O teste de ícones pela API `WM_GETICON` exige Windows.

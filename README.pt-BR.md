@@ -4,7 +4,7 @@
 
 Controlador de rotor de antena com **firmware para Arduino Uno** e **aplicativo Windows com mapa**. Lê um sensor analógico de posição, aciona o motor CC por um BTS7960/IBT-2 e permite comando local pelos botões ou remoto pela USB.
 
-**Autor:** Mario Pin, PU2PTU · **Aplicativo Windows:** 1.5.1 · **Firmware Arduino:** 1.2
+**Autor:** Mario Pin, PU2PTU · **Aplicativo Windows:** 1.5.2 · **Firmware Arduino:** 1.2
 
 ![Interface Windows 1.3.0 em simulação](Interface_1.3.png)
 
@@ -61,8 +61,8 @@ Para explorar sem hardware, use o atalho instalado **Rotor PU2PTU - Simulacao** 
 ## Como usar
 
 1. Abra **Configurações → Estação** acima do mapa. Informe nome/indicativo e coordenadas WGS84 (Sul/Oeste negativos) ou grid Maidenhead. Uma **abertura total de −3 dB** de 60° desenha ±30° em torno do eixo.
-2. Arraste o mapa para explorar. A roda do mouse ajusta o zoom sobre o mapa e rola a barra lateral ou as configurações. Na simulação, experimente ESQ/PARAR/DIR e ajuste o limite de velocidade antes de comandar o motor.
-3. No modo real, segure **ESQ** ou **DIR** para girar e solte para parar. Use **PARAR** ou Esc para cancelar. Digite 0–360° e clique **APONTAR**. As opções **Grid**, **Indicativo** e **DXCC** e os cliques no mapa abrem a mesma prévia de destino, com escolha da rota e botão de apontamento.
+2. Arraste o mapa para explorar. A roda do mouse ajusta o zoom sobre o mapa e rola a barra lateral ou as configurações. Na simulação, experimente **ESQ / PARAR / DIR** e escolha o limite pelo seletor **Velocidade máxima** na barra superior.
+3. Segure **ESQ** ou **DIR** para girar e solte para parar. Use **PARAR** ou Esc para cancelar. Para giro direto, digite 0–360° e clique **APONTAR**. Para um alvo do mapa ou da busca, confira a rota, o azimute e a distância abaixo do mapa e clique **APONTAR PARA O DESTINO** na parte fixa da lateral. Abra **Registro de eventos** abaixo do mapa para consultar o histórico da sessão.
 4. No controlador físico, segure ESQ/DIR para mover. Pressionar **ambos** durante movimento para imediatamente. Com o rotor já parado, segure ambos por cerca de **2 segundos**, solte, altere o nível com ESQ/DIR e pressione ambos para salvar.
 
 ![Configuração da estação e do feixe na versão 1.3.0](Configuracao_1.3.png)

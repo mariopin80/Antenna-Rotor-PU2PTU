@@ -13,7 +13,7 @@ import queue
 import threading
 import time
 import tkinter as tk
-from tkinter import font as tkfont, ttk
+from tkinter import ttk
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import webbrowser
@@ -41,8 +41,6 @@ DEFAULT_CONE_RADIUS = 120
 MIN_CONE_RADIUS, MAX_CONE_RADIUS = 30, 500
 PRESET_COUNT = 6
 PRESET_NAME_LIMIT = 7
-POINTING_MODES = {'angle': 'pointing_angle', 'presets': 'presets_tab', 'grid': 'pointing_grid',
-                  'qrz': 'qrz_tab', 'map': 'pointing_map', 'dxcc': 'dxcc_tab'}
 NETWORK_PORTS = {'n1mm': N1MM_PORT, 'wsjtx': WSJTX_PORT, 'rotctld': ROTCTLD_PORT}
 SHORT_PATH_COLOR, LONG_PATH_COLOR = '#1674d1', '#d32f3f'
 
@@ -66,7 +64,7 @@ class SettingsStore:
                    'bidirectional': False, 'azimuth_offset': 0.0, 'park_azimuth': None,
                    'rotctld_elevation': 0.0, 'rotctld_tolerance': 2.0, 'target_source': '',
                    'presets': [None] * PRESET_COUNT, 'preset_names': [''] * PRESET_COUNT,
-                   'pointing_modes': dict.fromkeys(POINTING_MODES, True)}
+                   'show_qrz_lookup': True}
         for name, port in NETWORK_PORTS.items():
             default.update({f'{name}_enabled': False, f'{name}_port': port, f'{name}_host': LOCALHOST})
         try:
@@ -109,11 +107,11 @@ class SettingsStore:
             for index, name in enumerate(d['preset_names'][:PRESET_COUNT]):
                 if isinstance(name, str):
                     default['preset_names'][index] = ' '.join(name.strip().splitlines())[:PRESET_NAME_LIMIT]
-        modes = d.get('pointing_modes')
-        if isinstance(modes, dict):
-            for mode in POINTING_MODES:
-                if isinstance(modes.get(mode), bool):
-                    default['pointing_modes'][mode] = modes[mode]
+        show_qrz = d.get('show_qrz_lookup')
+        if not isinstance(show_qrz, bool) and isinstance(d.get('pointing_modes'), dict):
+            show_qrz = d['pointing_modes'].get('qrz')
+        if isinstance(show_qrz, bool):
+            default['show_qrz_lookup'] = show_qrz
         try:
             v = d.get('station')
             if isinstance(v, dict):
@@ -330,7 +328,7 @@ class StationPanel(tk.Frame):
         self.rotctld_elevation, self.rotctld_tolerance = tk.StringVar(), tk.StringVar()
         self.preset_angles = [tk.StringVar() for _ in range(PRESET_COUNT)]
         self.preset_names = [tk.StringVar() for _ in range(PRESET_COUNT)]
-        self.pointing_modes = {mode: tk.BooleanVar() for mode in POINTING_MODES}
+        self.show_qrz_lookup = tk.BooleanVar()
         self.qrz_user, self.qrz_password, self.qrz_feedback = tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.original_qrz_user = ''
         self.qrz_status = 'qrz_not_configured'
@@ -363,7 +361,7 @@ class StationPanel(tk.Frame):
         for index, (section, key) in enumerate((('station', 'station_tab'), ('connection', 'connection_tab'),
                                                 ('qrz', 'qrz_tab'), ('n1mm', 'n1mm_tab'),
                                                 ('wsjtx', 'wsjtx_tab'), ('rotctld', 'rotctld_tab'),
-                                                ('presets', 'presets_tab'), ('sidebar', 'sidebar_tab'))):
+                                                ('presets', 'presets_tab'))):
             widget = tk.Button(navigation, text=self.t(key), command=lambda name=section: self.select_section(name),
                                bg=PANEL, fg=FG, activebackground='#344c61', activeforeground=FG,
                                bd=0, padx=8, pady=6, font=(font, 10))
@@ -378,7 +376,6 @@ class StationPanel(tk.Frame):
         connection = self.sections['connection']
         qrz = self.sections['qrz']
         presets = self.sections['presets']
-        sidebar = self.sections['sidebar']
         box.columnconfigure((0, 1), weight=1, uniform='coordinates')
         wrapped = []
 
@@ -496,6 +493,8 @@ class StationPanel(tk.Frame):
             widget.bind('<Configure>', lambda event: event.widget.configure(wraplength=max(100, event.width - 28)))
             return widget
 
+        checkbutton(qrz, 'show_qrz_lookup', self.show_qrz_lookup)
+
         def field_entry(page, key, variable, width=18):
             field_label(page, key)
             widget = ttk.Entry(page, textvariable=variable, width=width)
@@ -535,12 +534,6 @@ class StationPanel(tk.Frame):
                 widget.bind('<Return>', lambda event: self.commit())
             if row == 1:
                 self.first_preset_entry = angle_entry
-
-        field_label(sidebar, 'pointing_modes')
-        for mode, key in POINTING_MODES.items():
-            widget = checkbutton(sidebar, key, self.pointing_modes[mode])
-            if mode == 'angle':
-                self.first_mode_checkbox = widget
 
         footer = tk.Frame(self, bg=BG)
         footer.pack(side='bottom', fill='x')
@@ -598,7 +591,7 @@ class StationPanel(tk.Frame):
     def focus_section(self):
         control = {'station': self.name_entry, 'connection': self.port_combo,
                    'qrz': self.qrz_password_entry if self.qrz_user.get() else self.qrz_user_entry,
-                   'presets': self.first_preset_entry, 'sidebar': self.first_mode_checkbox,
+                   'presets': self.first_preset_entry,
                    **self.network_port_entries}[self.section]
         control.focus_set()
 
@@ -631,8 +624,7 @@ class StationPanel(tk.Frame):
             field.set('' if angle is None else str(angle))
         for field, name in zip(self.preset_names, settings['preset_names']):
             field.set(name)
-        for mode, variable in self.pointing_modes.items():
-            variable.set(settings['pointing_modes'][mode])
+        self.show_qrz_lookup.set(settings['show_qrz_lookup'])
         self.original_qrz_user = qrz_user
         self.qrz_user.set(qrz_user)
         self.qrz_password.set('')
@@ -777,7 +769,7 @@ class StationPanel(tk.Frame):
             'keep_in_beam': self.keep_in_beam.get(), 'presets': angles, 'preset_names': names,
             'azimuth_offset': offset, 'park_azimuth': park, 'bidirectional': self.bidirectional.get(),
             'rotctld_elevation': elevation, 'rotctld_tolerance': tolerance,
-            'pointing_modes': {mode: variable.get() for mode, variable in self.pointing_modes.items()},
+            'show_qrz_lookup': self.show_qrz_lookup.get(),
         }, credentials)
         if error:
             return self.show_error(error, 'listener_unavailable', port=network[f'{error}_port'])
@@ -785,12 +777,12 @@ class StationPanel(tk.Frame):
 
 
 class MapPanel(tk.Frame):
-    def __init__(self, parent, font, settings, on_change, on_edit_station, on_select_target,
-                 *, on_connect, connection_text, tile_store=None, translator=None):
-        super().__init__(parent, bg=BG, padx=12, pady=12)
+    def __init__(self, parent, font, settings, on_change, on_select_target,
+                 *, tile_store=None, translator=None):
+        super().__init__(parent, bg=BG, padx=12, pady=6)
         self.font, self.t = font, translator or Translator()
         self.on_change = on_change
-        self.on_edit_station, self.on_select_target = on_edit_station, on_select_target
+        self.on_select_target = on_select_target
         self.station = settings['station']
         self.initial_radius = settings['radius']
         self.opening, self.opacity = settings['opening'], settings['opacity']
@@ -814,7 +806,6 @@ class MapPanel(tk.Frame):
         self.dirty = True
         self.station_text = tk.StringVar()
         self.state_text = tk.StringVar()
-        self.target_text = tk.StringVar()
         self.opacity_var = tk.DoubleVar(value=self.opacity * 100)
         self.opacity_text = tk.StringVar()
         self.radius_var = tk.DoubleVar(value=self.beam_radius)
@@ -826,31 +817,22 @@ class MapPanel(tk.Frame):
         def button(parent, text, callback):
             return tk.Button(parent, text=text, command=callback, bg=PANEL, fg=FG,
                              activebackground='#344c61', activeforeground=FG,
-                             disabledforeground='#72808c', font=(font, 10), bd=0,
-                             padx=8, pady=6, cursor='hand2')
+                             disabledforeground='#72808c', font=(font, 9), bd=0,
+                             padx=6, pady=4, cursor='hand2')
 
-        self.header = head = tk.Frame(self, bg=BG)
+        self.picker_header = head = tk.Frame(self, bg=BG)
         head.grid(row=0, column=0, sticky='ew')
         head.columnconfigure(0, weight=1)
-        self.title_font = tkfont.Font(root=self, family=font, size=15, weight='bold')
-        self.title_label = tk.Label(head, bg=BG, fg=FG, font=self.title_font, anchor='w', justify='left')
+        self.title_label = tk.Label(head, bg=BG, fg=FG, font=(font, 12, 'bold'), anchor='w', justify='left')
         self.title_label.grid(row=0, column=0, sticky='ew')
-        self.header_buttons = tk.Frame(head, bg=BG)
-        self.header_buttons.grid(row=0, column=1, sticky='e')
-        self.connect_button = button(self.header_buttons, self.t('connect'), on_connect)
-        self.connect_button.grid(row=0, column=0, padx=(0, 6))
-        self.station_button = button(self.header_buttons, '', self.station_action)
-        self.station_button.grid(row=0, column=1)
-        self.connection_label = tk.Label(head, textvariable=connection_text, bg=BG, fg=MUTED,
-                                         font=(font, 9), anchor='e', justify='right')
-        self.connection_label.grid(row=2, column=0, columnspan=2, sticky='ew')
-        head.bind('<Configure>', self._layout_header)
-        self.header_buttons.bind('<Configure>', self._layout_header)
+        self.title_label.bind('<Configure>', lambda event: self.title_label.configure(wraplength=event.width))
+        self.back_button = button(head, '', self.cancel_picker)
+        self.back_button.grid(row=0, column=1, sticky='e', padx=(6, 0))
         station_label = tk.Label(self, textvariable=self.station_text, bg=BG, fg=MUTED,
-                                 font=(font, 10), anchor='w', justify='left')
-        station_label.grid(row=1, column=0, sticky='ew', pady=(4, 7))
+                                 font=(font, 9), anchor='w', justify='left')
+        station_label.grid(row=1, column=0, sticky='ew', pady=(0, 4))
         controls = tk.Frame(self, bg=BG)
-        controls.grid(row=2, column=0, sticky='ew', pady=(0, 7))
+        controls.grid(row=2, column=0, sticky='ew', pady=(0, 4))
         controls.columnconfigure((0, 1), weight=1, uniform='map-navigation')
         self.center_button = button(controls, '', self.center_station)
         self.center_button.grid(row=0, column=0, sticky='ew', padx=(0, 4))
@@ -873,71 +855,65 @@ class MapPanel(tk.Frame):
         for key, dx, dy in (('Left', -64, 0), ('Right', 64, 0), ('Up', 0, -64), ('Down', 0, 64)):
             self.canvas.bind(f'<KeyPress-{key}>', lambda event, x=dx, y=dy: self.pan(x, y))
 
+        self.target_area = tk.Frame(self, bg=PANEL, padx=6, pady=4)
+        self.target_area.grid(row=4, column=0, sticky='ew', pady=(4, 0))
+        self.target_area.grid_remove()
         footer = tk.Frame(self, bg=BG)
-        footer.grid(row=4, column=0, sticky='ew', pady=(5, 0))
+        footer.grid(row=5, column=0, sticky='ew', pady=(5, 0))
         footer.columnconfigure((0, 1), weight=1, uniform='cone-controls')
-        tk.Label(footer, textvariable=self.opacity_text, bg=BG, fg=MUTED,
-                 font=(font, 9)).grid(row=0, column=0, sticky='w')
+        opacity_label = tk.Label(footer, textvariable=self.opacity_text, bg=BG, fg=MUTED,
+                                 font=(font, 8), anchor='w', justify='left')
+        opacity_label.grid(row=0, column=0, sticky='ew', padx=(0, 6))
         self.opacity_scale = tk.Scale(footer, from_=5, to=60, orient='horizontal',
                                       variable=self.opacity_var, command=self.change_opacity,
                                       showvalue=False, length=92, bg=BG, fg=FG,
                                       highlightthickness=0, troughcolor=PANEL, bd=0)
         self.opacity_scale.grid(row=1, column=0, sticky='ew', padx=(0, 6))
-        tk.Label(footer, textvariable=self.radius_text, bg=BG, fg=MUTED,
-                 font=(font, 9)).grid(row=0, column=1, sticky='w', padx=(6, 0))
+        radius_label = tk.Label(footer, textvariable=self.radius_text, bg=BG, fg=MUTED,
+                                font=(font, 8), anchor='w', justify='left')
+        radius_label.grid(row=0, column=1, sticky='ew', padx=(6, 0))
         self.radius_scale = tk.Scale(footer, from_=MIN_CONE_RADIUS, to=MAX_CONE_RADIUS,
                                      orient='horizontal', variable=self.radius_var, command=self.change_radius,
                                      showvalue=False, length=92, bg=BG, fg=FG,
                                      highlightthickness=0, troughcolor=PANEL, bd=0)
         self.radius_scale.grid(row=1, column=1, sticky='ew', padx=(6, 0))
         attribution = tk.Label(footer, text='© OpenStreetMap contributors', bg=BG,
-                               fg='#8ccde9', font=(font, 9), cursor='hand2', wraplength=180)
+                               fg='#8ccde9', font=(font, 8), cursor='hand2')
         attribution.grid(row=2, column=0, columnspan=2, sticky='e')
         attribution.bind('<Button-1>', lambda event: webbrowser.open('https://www.openstreetmap.org/copyright'))
-        labels = (self.connection_label, station_label)
-        for row, variable, color in ((5, self.state_text, MUTED), (6, self.target_text, '#ffd375')):
-            label = tk.Label(self, textvariable=variable, bg=BG, fg=color, font=(font, 9),
-                             anchor='w', justify='left')
-            label.grid(row=row, column=0, sticky='ew', pady=(2, 0))
-            labels += (label,)
+        state_label = tk.Label(self, textvariable=self.state_text, bg=BG, fg=MUTED,
+                               font=(font, 9), anchor='w', justify='left')
+        state_label.grid(row=6, column=0, sticky='ew', pady=(2, 0))
+        self.events_area = tk.Frame(self, bg=BG)
+        self.events_area.grid(row=7, column=0, sticky='ew', pady=(4, 0))
 
         def resize(event):
             width = max(200, event.width - 24)
+            navigation_width = width - zoom_out.winfo_reqwidth() - zoom_in.winfo_reqwidth() - 14
             for widget in (self.center_button, self.fit_button):
-                widget.configure(wraplength=max(72, (width - 100) // 2 - 14))
-            for widget in labels:
+                widget.configure(wraplength=max(1, navigation_width // 2 - 16))
+            for widget in (station_label, state_label, attribution):
                 widget.configure(wraplength=width)
+            for widget in (opacity_label, radius_label):
+                widget.configure(wraplength=width // 2 - 12)
 
         self.bind('<Configure>', resize)
         self.refresh_language()
         self.timer = self.after(100, self.poll)
 
     def refresh_language(self):
-        self.title_label.configure(text=self.t('station_pick_title' if self.picker else 'map_title'))
-        self.station_button.configure(text=self.t('back_config' if self.picker else 'station_settings'))
-        for widget in (self.connect_button, self.connection_label):
-            (widget.grid_remove if self.picker else widget.grid)()
+        self.title_label.configure(text=self.t('station_pick_title'))
+        self.back_button.configure(text=self.t('back_config'))
+        (self.picker_header.grid if self.picker else self.picker_header.grid_remove)()
+        (self.events_area.grid_remove if self.picker else self.events_area.grid)()
+        if self.picker:
+            self.target_area.grid_remove()
         self.center_button.configure(text=self.t('center_station'))
         self.fit_button.configure(text=self.t('fit_target'))
         self.opacity_text.set(self.t('opacity', value=self.opacity * 100))
         self.radius_text.set(self.t('cone_radius', value=self.beam_radius))
         self.refresh_station_label()
         self.invalidate()
-        self.after_idle(self._layout_header)
-
-    def _layout_header(self, event=None):
-        width = self.header.winfo_width()
-        side_width = width - self.header_buttons.winfo_reqwidth() - 8
-        words = self.title_label.cget('text').split()
-        min_width = max(map(self.title_font.measure, words), default=0) + 4
-        if side_width >= min_width:
-            self.title_label.grid_configure(columnspan=1, padx=(0, 8))
-            self.header_buttons.grid_configure(row=0)
-            self.title_label.configure(wraplength=side_width - 4)
-        else:
-            self.title_label.grid_configure(columnspan=2, padx=0)
-            self.header_buttons.grid_configure(row=1)
-            self.title_label.configure(wraplength=max(1, width - 4))
 
     def refresh_station_label(self):
         station = self.station
@@ -976,11 +952,9 @@ class MapPanel(tk.Frame):
         self.invalidate(True)
         self.on_change()
 
-    def station_action(self):
+    def cancel_picker(self):
         if self.picker:
             self.picker[1]()
-        else:
-            self.on_edit_station()
 
     def start_picker(self, select, cancel, point):
         self.saved_view = self.view
@@ -1000,7 +974,10 @@ class MapPanel(tk.Frame):
         self.invalidate(True)
 
     def size(self):
-        return max(200, self.canvas.winfo_width()), max(200, self.canvas.winfo_height())
+        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if self.canvas.winfo_ismapped():
+            return width, height
+        return max(200, width), max(200, height)
 
     def current_view(self):
         width, height = self.size()
@@ -1271,15 +1248,12 @@ class MapPanel(tk.Frame):
             routes = ((self.route, SHORT_PATH_COLOR), (self.long_route, LONG_PATH_COLOR))
             for index in (1 - self.path_index, self.path_index):
                 self.draw_route(project, span, width, *routes[index], index == self.path_index)
-            grid, lat, lon, bearing, km = self.target
+            grid, lat, lon, _, _ = self.target
             name = self.target_label or grid or self.t('map_point')
             x, y = project(lat, lon)
             for copy in self.copies(x, x, span, width):
                 if 0 <= y <= height:
                     self.draw_marker(x + copy * span, y, name, '#e78c28')
-            self.target_text.set(self.t('map_target', grid=name, bearing=bearing, distance=km))
-        else:
-            self.target_text.set('')
         heading = self.t('map_heading', angle=self.azimuth) if self.azimuth is not None else self.t('cone_hidden')
         self.state_text.set(self.t('map_state', heading=heading, opening=self.opening)
                             if station and not self.picker else '')

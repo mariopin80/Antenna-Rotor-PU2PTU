@@ -4,7 +4,7 @@
 
 An antenna rotor controller with **Arduino Uno firmware** and a **Windows control and map application**. It reads an analog position sensor, drives a DC motor through a BTS7960/IBT-2 bridge and offers local buttons as well as USB serial control.
 
-**Author:** Mario Pin, PU2PTU · **Windows application:** 1.5.1 · **Arduino firmware:** 1.2
+**Author:** Mario Pin, PU2PTU · **Windows application:** 1.5.2 · **Arduino firmware:** 1.2
 
 ![Windows 1.3.0 interface in simulation](Interface_1.3.png)
 
@@ -61,8 +61,8 @@ To explore the interface without hardware, launch the installed **Rotor PU2PTU -
 ## Using the controller
 
 1. Select **English** with the language flags if needed. Open **Settings → Station** above the map. Enter station name/callsign and WGS84 coordinates (south/west negative), or a Maidenhead grid. A **full −3 dB beamwidth** of 60° draws ±30° about the pointing axis.
-2. Drag the map to explore. The mouse wheel zooms over the map and scrolls over the sidebar or Settings. In simulation, practice LEFT/STOP/RIGHT and set the maximum speed before operating a motor.
-3. In live mode, hold **LEFT** or **RIGHT** for manual motion and release to stop. Use **STOP** or Esc to cancel. Enter 0–360° and select **POINT**. The **Grid**, **Callsign** and **DXCC** selector and map clicks share a target preview with a route choice and a pointing button.
+2. Drag the map to explore. The mouse wheel zooms over the map and scrolls over the sidebar or Settings. In simulation, practice **LEFT / STOP / RIGHT** and use **Maximum speed** in the top toolbar to set the limit.
+3. Hold **LEFT** or **RIGHT** for manual motion and release to stop. Use **STOP** or Esc to cancel. For direct pointing, enter 0–360° and select **POINT**. For a map or lookup target, review the route, bearing and distance below the map and select **POINT TO TARGET** in the fixed part of the left sidebar. Expand **Event log** below the map to review session activity.
 4. From the physical controller, hold LEFT or RIGHT to move. Pressing **both** while moving stops immediately. With the rotor already stopped, hold both for about **2 seconds**, release, select a maximum speed with LEFT/RIGHT and press both to save.
 
 ![Station and beam configuration in version 1.3.0](Configuracao_1.3.png)

@@ -1,14 +1,14 @@
-# Rotor PU2PTU — Windows 1.5.1 / Arduino 1.2
+# Rotor PU2PTU — Windows 1.5.2 / Arduino 1.2
 
 Autor: Mario Pin – PU2PTU
 
-O botão **Configurações** dá acesso aos ajustes de estação, comunicação, QRZ.com, N1MM+, WSJT-X, Hamlib/Gpredict, memórias e barra lateral. A última seção aberta é retomada ao voltar às configurações durante a mesma execução.
+O botão **Configurações** dá acesso aos ajustes de estação, comunicação, QRZ.com, N1MM+, WSJT-X, Hamlib/Gpredict e memórias. A última seção aberta é retomada ao voltar às configurações durante a mesma execução.
 
 ## Instalar ou atualizar
 
 1. Feche o aplicativo aberto.
 2. Para usar a controladora PU2PTU com **Arduino Uno**, verifique se o firmware é 1.2. O sketch completo está em `Arduino/rotor_1_2/rotor_1_2.ino` e o guia de gravação em `Arduino/GUIA_FIRMWARE_1.2.md`.
-3. Execute **Rotor_PU2PTU_1.5.1_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
+3. Execute **Rotor_PU2PTU_1.5.2_Setup_x64.exe** em Windows 10/11 x64. Use a mesma pasta para atualizar.
 4. Abra pelo atalho **Rotor PU2PTU**. Para experimentar sem Arduino, use **Rotor PU2PTU - Simulacao** no menu Iniciar.
 5. Abra **Configurações → Comunicação**. Selecione o protocolo, a porta serial e a taxa da controladora. Clique **Aplicar configurações** e depois **Conectar** ao lado de **Configurações**. Feche o Monitor Serial da IDE antes de abrir uma conexão com o Uno.
 
@@ -22,7 +22,7 @@ Para executar pelos fontes, instale Python 3.11/3.12 com Tcl/Tk e execute `Windo
 
 A coluna esquerda começa com 390 px na escala padrão. Arraste a divisória para ajustar a largura entre cerca de 260 e 390 px, conforme a escala da tela. O azimute e os botões **ESQ**, **PARAR** e **DIR** ficam na parte fixa. Logo abaixo ficam o campo de ângulo, as seis memórias e a busca de destino. Use a roda do mouse sobre a barra lateral ou sobre as configurações para rolar o painel sob o cursor. Enquanto você pressiona **ESQ** ou **DIR**, o botão correspondente fica verde.
 
-Em **Configurações → Barra lateral**, escolha quais modos aparecem no painel. As opções são **Ângulo**, **Memórias**, **Grid**, **QRZ.com**, **Prefixo / DXCC** e **Mapa**. Desmarcar um modo recolhe seus controles e libera espaço para os demais.
+A barra superior reúne **Estacionar (Park)**, **Velocidade máxima** no perfil PU2PTU, **Conectar/Desconectar** e **Configurações**. Em **Configurações → QRZ.com**, use **Mostrar busca por indicativo na barra lateral** para exibir ou ocultar a opção **Indicativo**.
 
 As pequenas bandeiras no canto inferior direito selecionam inglês (EUA), português (Brasil), espanhol (Espanha), alemão (Alemanha) e russo (Rússia). A troca é imediata e não apaga campos em edição. O idioma fica salvo entre execuções; os códigos do protocolo e os dados da estação independem dele.
 
@@ -71,7 +71,7 @@ Para uso em rede, escolha o IPv4 local da máquina do rotor ou `0.0.0.0` e permi
 
 ## Velocidade máxima
 
-No perfil **PU2PTU**, escolha **Velocidade máxima** na coluna esquerda. O valor só é considerado confirmado após a resposta do Arduino. O mesmo limite vale para controle manual no PC, botões físicos e automático.
+No perfil **PU2PTU**, escolha **Velocidade máxima** na barra superior. O valor é confirmado pela resposta do Arduino. O mesmo limite vale para o controle manual no PC, os botões físicos e o apontamento automático.
 
 | Nível | PWM máximo / 255 |
 |---|---:|
@@ -99,7 +99,7 @@ Um Uno com EEPROM sem uso começa no nível 6, igual ao máximo anterior. Se os 
 
 ## Escala e cone no mapa
 
-Use **+ / −** ou a roda do mouse para alterar o zoom até a visão global. Arraste o mapa para navegar ou use as teclas de seta com foco no mapa. **Centralizar na estação** retorna à posição configurada e **Mostrar estação e destino** enquadra a rota. A projeção Web Mercator aceita estação entre −85° e +85° de latitude.
+Use **+ / −** ou a roda do mouse para alterar o zoom até a visão global. Arraste o mapa para navegar ou use as teclas de seta com foco no mapa. **Centralizar estação** retorna à posição configurada e **Mostrar destino** enquadra a estação e o destino. A projeção Web Mercator aceita estação entre −85° e +85° de latitude.
 
 O cone azul acompanha o azimute recebido da controladora. A linha central indica o eixo e a largura representa a abertura total configurada na estação. A opacidade vai de 5% a 60%. **Raio do cone** ajusta o comprimento visual em pixels. Na simulação, o cone segue a posição simulada.
 
@@ -111,9 +111,11 @@ Digite um ângulo de 0° a 360° e pressione **APONTAR** ou Enter no campo. Para
 
 1. Configure a estação.
 2. Selecione **Grid**, digite um destino Maidenhead de até 8 caracteres e clique **Calcular** para ver o azimute e a distância.
-3. Confira o resultado e clique **APONTAR PARA O GRID**.
+3. Confira o resultado abaixo do mapa e clique **APONTAR PARA O DESTINO** na parte fixa da barra esquerda.
 
-Para escolher um ponto no mapa, clique onde quer apontar, confira o azimute e a distância e use **APONTAR PARA O DESTINO**. Use o botão **Rota curta (SP) / Rota longa (LP)** para mudar rumo, distância e destaque antes de apontar. Um novo destino começa em SP. As opções de rota também aparecem para grid, QRZ.com, prefixo/DXCC e WSJT-X. O cálculo de ângulo e distância funciona sem internet.
+Para escolher um ponto no mapa, clique onde quer apontar e confira o azimute e a distância abaixo do mapa. Alterne entre **Rota curta (SP)** e **Rota longa (LP)** antes de confirmar pelo botão **APONTAR PARA O DESTINO** à esquerda. A mesma prévia atende grid, QRZ.com, prefixo/DXCC e WSJT-X. Um novo destino começa em SP. O cálculo de ângulo e distância funciona sem internet.
+
+Abra **Registro de eventos** abaixo do mapa para consultar o histórico da sessão. Recolha o registro para liberar espaço no mapa.
 
 Para configurar ou trocar a conta de busca, abra **Configurações → QRZ.com** e preencha usuário e senha. Clique **Testar conta** para verificar login e acesso à localização pela API XML antes de aplicar. Para trocar só a senha, mantenha o usuário preenchido e digite a nova senha. Para remover a conta, clique **Limpar conta** e aplique. As credenciais ficam em memória durante a execução.
 

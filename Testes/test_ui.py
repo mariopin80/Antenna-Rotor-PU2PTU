@@ -60,9 +60,9 @@ class UserInterfaceTests(unittest.TestCase):
                         self.assertTrue(app.station_panel.commit())
                     open_default.assert_called_once_with(N1MM_PORT, "127.0.0.1")
                 self.assertEqual(app.settings_store.load()['serial_config'], SerialSettings('GS-232B', 'COM7', 9600))
-                self.assertEqual(app.map_panel.connect_button.cget('text'), app.t('disconnect'))
+                self.assertEqual(app.connect_button.cget('text'), app.t('disconnect'))
                 self.assertEqual(app.connection_text.get(), app.t('simulation'))
-                app.map_panel.station_button.invoke()
+                app.settings_button.invoke()
                 pump()
                 self.assertEqual(app.station_panel.section, 'connection')
                 self.assertEqual(app.station_panel.port.get(), 'COM7')
@@ -146,18 +146,18 @@ class UserInterfaceTests(unittest.TestCase):
                 self.assertEqual(app.grid_move_button.cget('state'), 'normal')
                 app.grid_move_button.invoke()
                 self.assertEqual(app.link.mode, 3)
-                app.map_panel.connect_button.invoke()
+                app.connect_button.invoke()
                 self.assertIsNone(app.link)
-                self.assertEqual(app.map_panel.connect_button.cget('text'), app.t('connect'))
+                self.assertEqual(app.connect_button.cget('text'), app.t('connect'))
                 self.assertEqual(app.connection_text.get(), app.t('disconnected'))
-                app.map_panel.connect_button.invoke()
+                app.connect_button.invoke()
                 pump()
                 self.assertTrue(app.ready)
                 self.assertFalse(errors)
             finally:
                 app.close()
 
-    def test_edit_presets_and_hide_pointing_modes(self):
+    def test_edit_presets_and_qrz_lookup_visibility(self):
         import tkinter as tk
         from rotor_geo import Station
         from rotor_map import TileStore
@@ -189,34 +189,33 @@ class UserInterfaceTests(unittest.TestCase):
                 app.grid_destination.set('GG67aa42')
                 self.assertIsNotNone(app.calculate_grid())
                 app.lookup_mode_buttons['qrz'].invoke()
-                app.edit_station(section='sidebar')
-                panel.pointing_modes['qrz'].set(False)
+                self.assertNotIn('sidebar', panel.sections)
+                app.edit_station(section='qrz')
+                panel.show_qrz_lookup.set(False)
                 self.assertTrue(panel.commit())
                 root.update_idletasks()
                 self.assertFalse(app.pointing_blocks['qrz'].winfo_ismapped())
                 self.assertFalse(app.lookup_mode_buttons['qrz'].winfo_ismapped())
                 self.assertEqual(app.lookup_mode.get(), 'grid')
                 self.assertTrue(app.pointing_blocks['grid'].winfo_ismapped())
+                self.assertTrue(app.lookup_mode_buttons['dxcc'].winfo_ismapped())
+                self.assertTrue(app.move_button.winfo_ismapped())
+                self.assertTrue(all(button.winfo_ismapped() for button in app.preset_buttons))
+                self.assertFalse(app.settings_store.load()['show_qrz_lookup'])
                 self.assertIsNotNone(app.visible_target())
 
-                app.edit_station(section='sidebar')
-                for mode, checkbox in panel.pointing_modes.items():
-                    checkbox.set(mode == 'map')
-                self.assertTrue(panel.commit())
-                self.assertIsNone(app.visible_target())
                 app.select_map_target(-22, -47)
-                self.assertIsNotNone(app.visible_target())
                 root.update_idletasks()
-                self.assertFalse(app.lookup_panel.winfo_ismapped())
+                self.assertEqual(app.map_panel.target_source, 'map')
                 self.assertTrue(app.target_preview.winfo_ismapped())
 
-                app.edit_station(section='sidebar')
-                panel.pointing_modes['map'].set(False)
+                app.edit_station(section='qrz')
+                self.assertFalse(panel.show_qrz_lookup.get())
+                panel.show_qrz_lookup.set(True)
                 self.assertTrue(panel.commit())
                 root.update_idletasks()
-                self.assertFalse(app.target_preview.winfo_ismapped())
-                self.assertTrue(app.stop_button.winfo_ismapped())
-                self.assertFalse(any(app.settings_store.load()['pointing_modes'].values()))
+                self.assertTrue(app.lookup_mode_buttons['qrz'].winfo_ismapped())
+                self.assertTrue(app.settings_store.load()['show_qrz_lookup'])
                 self.assertFalse(errors)
             finally:
                 app.close()
@@ -586,6 +585,7 @@ class UserInterfaceTests(unittest.TestCase):
     def test_fixed_motion_controls_at_windows_dpi_scales(self):
         import tkinter as tk
         from tkinter import font, ttk
+        from rotor_geo import Station
         from rotor_i18n import LANGUAGES
         from rotor_map import SettingsStore, TileStore
         from rotor_pc import RotorApp, Status
@@ -600,6 +600,7 @@ class UserInterfaceTests(unittest.TestCase):
                 settings['sidebar_width'] = 999
                 settings['preset_names'][0] = 'WWWWWWW'
                 settings['presets'][0] = 359.9
+                settings['station'] = Station.from_values('PU2PTU', grid='GG66dr')
                 store.save(settings)
                 app = RotorApp(root, settings_dir=folder,
                                tile_store=TileStore(Path(folder) / 'tiles', online=False))
@@ -641,6 +642,7 @@ class UserInterfaceTests(unittest.TestCase):
                     app.close_station()
                     app.body.sash_place(0, app.sidebar_max_width, sash_y)
                     app.left_canvas.yview_moveto(0)
+                    app.select_map_target(-22, -47)
                     for language in LANGUAGES:
                         app.set_language(language)
                         root.update()
@@ -649,12 +651,21 @@ class UserInterfaceTests(unittest.TestCase):
                             self.assertTrue(control.winfo_ismapped())
                             self.assertLessEqual(control.winfo_rooty() + control.winfo_height(),
                                                  canvas.winfo_rooty() + canvas.winfo_height())
-                        header = app.map_panel
-                        self.assertLess(header.connect_button.winfo_rootx(), header.station_button.winfo_rootx())
-                        for button in (header.connect_button, header.station_button):
+                        header = app.toolbar
+                        controls = (app.park_button, app.speed_panel, app.connect_button, app.settings_button)
+                        for previous, current in zip(controls, controls[1:]):
+                            self.assertLessEqual(previous.winfo_rootx() + previous.winfo_width(), current.winfo_rootx())
+                        for button in controls:
+                            self.assertTrue(button.winfo_ismapped())
                             self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
                             self.assertLessEqual(button.winfo_rootx() + button.winfo_width(),
                                                  header.winfo_rootx() + header.winfo_width())
+                        map_canvas = app.map_panel.canvas
+                        self.assertTrue(app.target_preview.winfo_ismapped())
+                        self.assertLess(map_canvas.winfo_rooty() + map_canvas.winfo_height(),
+                                        app.path_button.winfo_rooty())
+                        self.assertLessEqual(app.path_button.winfo_rooty() + app.path_button.winfo_height(),
+                                             root.winfo_rooty() + root.winfo_height())
                     app.left_canvas.yview_moveto(1)
                     root.update_idletasks()
                     display = app.motion_label.master
@@ -662,7 +673,8 @@ class UserInterfaceTests(unittest.TestCase):
                                    if str(widget.cget('textvariable')) == str(app.azimuth_text))
                     self.assertEqual(font.Font(root=root, font=azimuth.cget('font')).cget('size'), 42)
                     self.assertGreaterEqual(azimuth.winfo_width(), azimuth.winfo_reqwidth())
-                    for button in (app.left_button, app.stop_button, app.right_button):
+                    for button in (app.left_button, app.stop_button, app.right_button, app.grid_move_button):
+                        self.assertTrue(button.winfo_ismapped())
                         self.assertLess(button.winfo_rooty() + button.winfo_height(),
                                         app.left_canvas.winfo_rooty())
                 finally:
@@ -710,6 +722,22 @@ class UserInterfaceTests(unittest.TestCase):
                 self.assertGreater(app.map_panel.current_view().zoom, zoom)
                 wheel(app.stop_button, app.stop_button, 120)
                 self.assertEqual(left.yview()[0], 0)
+
+                self.assertFalse(app.log.winfo_ismapped())
+                for angle in range(20):
+                    app.log_message('move_requested', angle=angle)
+                app.log_toggle.invoke()
+                root.update()
+                self.assertTrue(app.log.winfo_ismapped())
+                initial_log_position = app.log.yview()
+                self.assertGreater(initial_log_position[0], 0)
+                self.assertIn(app.t('move_requested', angle=0), app.log.get('1.0', 'end'))
+                wheel(app.log, app.log, 120)
+                self.assertLess(app.log.yview()[0], initial_log_position[0])
+                self.assertEqual(left.yview()[0], 0)
+                app.log_toggle.invoke()
+                root.update()
+                self.assertFalse(app.log.winfo_ismapped())
 
                 app.edit_station(section='station')
                 panel.name.set('Rascunho')

@@ -2,6 +2,14 @@
 
 As versões do aplicativo Windows e do firmware são independentes.
 
+## Windows 1.5.2 / firmware 1.2 — 03/12/2026
+
+- Barra superior com Park, Velocidade máxima, Conectar/Desconectar e Configurações nessa ordem. #52 #57
+- Confirmação do apontamento do destino na parte fixa da barra esquerda. #53
+- Prévia compartilhada com azimute, distância e escolha da rota abaixo do mapa. #54
+- Registro de eventos recolhível abaixo do mapa. #55
+- Opção de visibilidade da busca por indicativo na seção QRZ.com, com migração da preferência anterior e remoção da aba Barra lateral. #56
+
 ## Windows 1.5.1 / firmware 1.2 — 03/12/2026
 
 - Rolagem por roda do mouse na barra lateral e nas configurações. Sobre o mapa, a roda ajusta o zoom. #46
