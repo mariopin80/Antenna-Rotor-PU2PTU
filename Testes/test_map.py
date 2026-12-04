@@ -116,12 +116,17 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(settings['presets'], [0, None, 185.3, None, 360, None])
             self.assertEqual(settings['preset_names'], [''] * 6)
             self.assertEqual(settings['n1mm_port'], 12040)
-            self.assertTrue(all(settings['pointing_modes'].values()))
+            self.assertTrue(settings['show_qrz_lookup'])
             settings['n1mm_port'] = 12041
             settings['preset_names'][2] = 'JA10DXZ'
-            settings['pointing_modes']['qrz'] = False
+            settings['show_qrz_lookup'] = False
             store.save(settings)
             self.assertEqual(store.load(), settings)
+
+            store.path.write_text(json.dumps({'pointing_modes': {'qrz': False, 'map': False}}))
+            migrated = store.load()
+            self.assertFalse(migrated['show_qrz_lookup'])
+            self.assertNotIn('pointing_modes', migrated)
 
     def test_settings_persist(self):
         with tempfile.TemporaryDirectory() as f:
